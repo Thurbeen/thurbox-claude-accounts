@@ -1,0 +1,152 @@
+# thurbox-claude-accounts
+
+Several Claude Code accounts in one thurbox: see each account's login and
+quota, start a session on the account you choose, and move a running session
+to another account with its conversation.
+
+![The accounts pane: three accounts with login, plan, 5-hour and weekly quota, and session counts](media/after-accounts.png)
+
+## Install
+
+```sh
+thurbox-cli mod install git+https://github.com/Thurbeen/thurbox-claude-accounts
+```
+
+The clone lands at `<interface dir>/thurbox-claude-accounts/`. The pane is a
+float, so it needs no layout slot. `Alt+A` opens it, and so does
+**Claude accounts: open** in the command palette (`Ctrl+P`).
+
+Requirements:
+
+- thurbox 3.38.0 or later, with Fleet.
+- `python3` on PATH. The helper `bin/claude-accounts` uses only its standard
+  library.
+- `sh` on PATH. A session's agent starts through it.
+- Optional: [quota-axi](https://github.com/kunchenguid/quota-axi) 0.1.58 or
+  later, for the quota columns. Without it the columns show `?`.
+
+The pane declares two capabilities: `run`, to run the helper, and `sessions`,
+to create a session.
+
+## What an account is
+
+An account is a Claude Code config directory and a Fleet harness profile that
+points at it.
+
+| Account | Config directory | Fleet harness |
+| --- | --- | --- |
+| `default` | `~/.claude` | `claude` (Fleet's own), and `claude-default` for moves |
+| `<name>` | `~/.claude-<name>` | `claude-<name>` |
+
+Claude Code keeps one login per config directory, and `CLAUDE_CONFIG_DIR`
+selects the directory. The helper writes each profile to
+`<Fleet config dir>/harnesses/claude-<name>.toml`. A profile is a copy of
+Fleet's bundled `claude` profile with these changes:
+
+- `[launch] env` sets `CLAUDE_CONFIG_DIR`.
+- `[screen] rules = "claude"`, so Fleet reads the agent's state off its
+  screen as it does for `claude`.
+- `[login.check]` and `[login.probe]` run with the same `CLAUDE_CONFIG_DIR`.
+  So each account gets its own Fleet Login, and a logged-out account holds
+  only its own sessions.
+- The agent starts through `sh -c`. When the Task's environment holds
+  `CLAUDE_ACCOUNTS_RESUME` and Fleet passed no `--resume`, the script adds
+  `--resume <conversation>`.
+
+The first line of each profile marks it as written by this mod. The helper
+never changes or removes a profile without that mark.
+
+A new account directory gets symbolic links to these items of `~/.claude`,
+when they exist: `settings.json`, `CLAUDE.md`, `skills`, `commands`, `agents`,
+`plugins` and `keybindings.json`. The login, `.claude.json`, the history and
+the projects stay per account.
+
+## Use
+
+| Key | Mouse | Action |
+| --- | --- | --- |
+| `j` / `k`, `↓` / `↑` | wheel | select an account |
+| `enter` | double-click | start a session on the account, in the selected session's repository |
+| `m` | | move the selected session to the account (asks first) |
+| `p` | | prefer the account; **new session on the preferred account** in the palette uses it |
+| `a` | | add an account by name |
+| `x` | | remove the account's Fleet profile (asks first); its directory stays |
+| `r` | | read the accounts again |
+| `esc` / `q` | click outside | close |
+
+A new account is logged out. Press `enter` on it to start a session, then
+log in inside that session (`/login`). The account's row turns to
+**logged in** on the next refresh.
+
+The pane never shows an email address. It shows the plan, the login state,
+the 5-hour and weekly quota left with the time to the 5-hour reset, and how
+many sessions run on the account.
+
+## Moving a session
+
+`m` moves the selected session to the selected account. The move keeps the
+original until the moved session is confirmed:
+
+1. Refuse unless the session runs on this machine, has a conversation, is
+   not moved already, and is idle or paused.
+2. Copy `projects/<project>/<conversation>.jsonl`, and the conversation's
+   directory beside it, from the old account to the new one. Nothing is
+   moved or deleted. A different file already at the target stops the move.
+3. Create a Task `<task>-<account>` on the account's harness. It uses the
+   original's directories as `file://` workspaces and has
+   `CLAUDE_ACCOUNTS_RESUME=<conversation>` in its environment.
+4. Wait until Fleet reports that Task on the same conversation, with an
+   agent state.
+5. Only then label the original
+   `claude-accounts.thurbox.dev/moved-to=<new task>`, rename it
+   `<name> (moved)` and pause it.
+
+When step 4 times out (180 s), the helper deletes the new Task and leaves
+the original as it was. Fleet never removes a `file://` directory, so no
+files go with the new Task. The copied transcript stays in the target account.
+
+### Limits of a move
+
+- **The original is never deleted.** A worktree session's directory belongs
+  to the original Task, and deleting that Task would release the worktree
+  that the moved session works in. Delete the original only after the moved
+  session's work is merged or no longer needed.
+- Do not wake the original after a move. Two agents would then work in one
+  directory.
+- Only sessions on this machine move. A session on a remote place needs the
+  account's directory and profile on that place.
+- The moved session resumes the conversation, not the agent's process: a
+  running tool call or a background task does not move.
+- After `fleet restart --fresh`, the moved session resumes the copied
+  conversation again, because its environment still names it.
+- A session started on another harness (`codex`, …) is not a Claude account
+  and does not move.
+
+## Limits
+
+- thurbox finds a Claude transcript in its own `CLAUDE_CONFIG_DIR` only. A
+  thurbox feature that reads transcripts may not find one of a session on
+  another account.
+- The profiles copy Fleet 3.38's bundled `claude` profile. When Fleet changes
+  its own, update the mod and run `bin/claude-accounts sync` to write the
+  profiles again.
+- Tested on Linux only. Windows is not supported: the launcher needs `sh`.
+
+## Develop
+
+| Command | Proves |
+| --- | --- |
+| `selene . && stylua --check .` | The Lua is sound and stays in the mod sandbox |
+| `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against fake `claude`, `fleet` and `quota-axi` |
+| `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
+| `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, a move, a new account |
+| `demo/record.sh` | Re-records the pictures in `media/` from `tests/e2e/pane.sh` |
+
+The end-to-end tests use a fake `claude` that reports to Fleet as Claude
+Code's hooks do, and mock accounts. They never read a real login.
+
+### Before and after
+
+| Before | After |
+| --- | --- |
+| ![The command palette has no account command](media/before-palette.png) | ![Moving a session: the moved session runs on work, on the same conversation](media/after-moved.png) |

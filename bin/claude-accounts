@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+import concurrent.futures
+import filecmp
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+MARK = "# thurbox-claude-accounts"
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
+DEFAULT_HARNESSES = {"claude", "claude-code", "claude-default"}
+SHARED = ["settings.json", "CLAUDE.md", "skills", "commands", "agents", "plugins", "keybindings.json"]
+RESUME = "CLAUDE_ACCOUNTS_RESUME"
+MOVED_FROM = "claude-accounts.thurbox.dev/moved-from"
+MOVED_TO = "claude-accounts.thurbox.dev/moved-to"
+NAME_LABEL = "thurbox.dev/name"
+CONFIRMED_STATES = {"idle", "working", "blocked"}
+
+FLEET_CLAUDE_HOOKS = '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"fleet signal prompt 2>/dev/null || true"}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"fleet signal working 2>/dev/null || true"}]}],"Notification":[{"matcher":"permission_prompt","hooks":[{"type":"command","command":"fleet signal blocked 2>/dev/null || true"}]}],"Stop":[{"hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}],"StopFailure":[{"matcher":"authentication_failed|oauth_org_not_allowed|account_on_hold|billing_error|cloud_credential_error","hooks":[{"type":"command","command":"fleet signal blocked 2>/dev/null || true"}]},{"matcher":"rate_limit|invalid_request|model_not_found|server_error|max_output_tokens|unknown","hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}]}}'
+
+LAUNCHER = (
+    'for a do [ "$a" = --resume ] && exec claude "$@"; done; '
+    f'[ -n "${{{RESUME}:-}}" ] && exec claude "$@" --resume "${RESUME}"; '
+    'exec claude "$@"'
+)
+
+
+class Refused(Exception):
+    pass
+
+
+def home():
+    return os.path.expanduser("~")
+
+
+def default_dir():
+    return os.path.join(home(), ".claude")
+
+
+def account_dir(name):
+    return default_dir() if name == "default" else os.path.join(home(), ".claude-" + name)
+
+
+def harness_of(name):
+    return "claude-" + name
+
+
+def harness_dir():
+    config = os.environ.get("FLEET_CONFIG")
+    if config:
+        return os.path.join(os.path.dirname(config), "harnesses")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home(), ".config")
+    return os.path.join(base, "fleet", "harnesses")
+
+
+def profile_path(name):
+    return os.path.join(harness_dir(), harness_of(name) + ".toml")
+
+
+def state_dir():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(home(), ".local", "state")
+    return os.path.join(base, "thurbox-claude-accounts")
+
+
+def toml_str(value):
+    return json.dumps(value)
+
+
+def profile_text(name):
+    path = account_dir(name)
+    login_prefix = [] if name == "default" else ["env", "CLAUDE_CONFIG_DIR=" + path]
+    env = {"CLAUDE_CODE_MESSAGING_SOCKET": ""}
+    if name != "default":
+        env["CLAUDE_CONFIG_DIR"] = path
+    env_toml = ", ".join(f"{k} = {toml_str(v)}" for k, v in env.items())
+    check = login_prefix + ["claude", "auth", "status"]
+    probe = login_prefix + [
+        "claude", "-p", "--model", "haiku", "--no-session-persistence",
+        "--output-format", "json", "Reply with OK.",
+    ]
+    args = ["-c", LAUNCHER, "claude", "--settings", FLEET_CLAUDE_HOOKS]
+    return "\n".join(
+        [
+            f"{MARK} account={name} dir={path}",
+            f"name = {toml_str(harness_of(name))}",
+            'program = "sh"',
+            'authority = "full"',
+            "",
+            "[launch]",
+            f"args = [{', '.join(toml_str(a) for a in args)}]",
+            'add_dir = "--add-dir"',
+            f"env = {{ {env_toml} }}",
+            "",
+            "[resume]",
+            'args = ["{program}", "{launch_args}", "--resume", "{conversation}"]',
+            "",
+            "[trust]",
+            'mode = "dialog"',
+            "",
+            "[payload]",
+            'prompt = ["prompt"]',
+            'conversation = ["session_id"]',
+            'paste = "pasted_content"',
+            "",
+            "[screen]",
+            'rules = "claude"',
+            "",
+            "[inbox]",
+            'address = "CLAUDE_CODE_MESSAGING_SOCKET"',
+            'args = ["fleet", "inbox-post", "{address}", "--", "{text}"]',
+            "",
+            "[login]",
+            "warn_days = 10",
+            "",
+            "[login.check]",
+            f"args = [{', '.join(toml_str(a) for a in check)}]",
+            'json = { logged_in = "loggedIn", ends_at = "loginExpiresAt" }',
+            "",
+            "[login.failure]",
+            'field = "error"',
+            'values = ["authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "cloud_credential_error"]',
+            "",
+            "[login.probe]",
+            f"args = [{', '.join(toml_str(a) for a in probe)}]",
+            "",
+        ]
+    )
+
+
+def marked(path):
+    try:
+        with open(path) as f:
+            first = f.readline()
+    except OSError:
+        return None
+    match = re.match(re.escape(MARK) + r" account=(\S+) dir=(.+)$", first.rstrip("\n"))
+    return match.group(1) if match else None
+
+
+def write_profile(name):
+    os.makedirs(harness_dir(), exist_ok=True)
+    path = profile_path(name)
+    if os.path.exists(path) and marked(path) != name:
+        raise Refused(f"{path} exists and was not written by thurbox-claude-accounts")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(profile_text(name))
+    os.replace(tmp, path)
+
+
+def accounts():
+    names = ["default"]
+    try:
+        files = sorted(os.listdir(harness_dir()))
+    except OSError:
+        files = []
+    for file in files:
+        name = marked(os.path.join(harness_dir(), file)) if file.endswith(".toml") else None
+        if name and name != "default":
+            names.append(name)
+    return names
+
+
+def preferred():
+    try:
+        with open(os.path.join(state_dir(), "preferred")) as f:
+            name = f.read().strip()
+    except OSError:
+        return "default"
+    return name if name in accounts() else "default"
+
+
+def auth_status(name):
+    env = dict(os.environ)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if name != "default":
+        env["CLAUDE_CONFIG_DIR"] = account_dir(name)
+    try:
+        done = subprocess.run(
+            ["claude", "auth", "status", "--json"],
+            env=env, capture_output=True, text=True, timeout=20,
+        )
+        answer = json.loads(done.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return answer if isinstance(answer, dict) else {}
+
+
+def quotas(names):
+    env = dict(os.environ)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    extra = [account_dir(n) for n in names if n != "default"]
+    if extra:
+        env["QUOTA_AXI_CLAUDE_PROFILES"] = os.pathsep.join(extra)
+    try:
+        done = subprocess.run(
+            ["quota-axi", "--provider", "claude", "--full", "--json", "--max-age", "60s"],
+            env=env, capture_output=True, text=True, timeout=40,
+        )
+        answer = json.loads(done.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    lanes = {}
+    for lane in answer.get("providers", []) if isinstance(answer, dict) else []:
+        locator = lane.get("accountLocator") or {}
+        if lane.get("provider") != "claude" or not locator.get("path"):
+            continue
+        windows = {w.get("id"): w for w in lane.get("windows") or []}
+        lanes[os.path.normpath(locator["path"])] = {
+            "state": (lane.get("state") or {}).get("status", "?"),
+            "five_hour": windows.get("five_hour") or {},
+            "seven_day": windows.get("seven_day") or {},
+        }
+    return lanes
+
+
+def percent(window):
+    value = window.get("percentRemaining")
+    return str(round(value)) if isinstance(value, (int, float)) else "?"
+
+
+def clean(value):
+    return re.sub(r"[\t\r\n]", " ", str(value)) if value not in (None, "") else "-"
+
+
+def cmd_list(_args):
+    names = accounts()
+    chosen = preferred()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        quota_job = pool.submit(quotas, names)
+        statuses = dict(zip(names, pool.map(auth_status, names)))
+        lanes = quota_job.result()
+    for name in names:
+        status = statuses[name]
+        logged = status.get("loggedIn")
+        lane = lanes.get(os.path.normpath(account_dir(name)), {})
+        print(
+            "\t".join(
+                [
+                    "account",
+                    name,
+                    account_dir(name),
+                    "claude" if name == "default" else harness_of(name),
+                    "1" if name == chosen else "0",
+                    "yes" if logged is True else "no" if logged is False else "?",
+                    clean(status.get("loginExpiresAt")),
+                    clean(status.get("subscriptionType") or status.get("planTier")),
+                    percent(lane.get("five_hour", {})),
+                    percent(lane.get("seven_day", {})),
+                    clean(lane.get("five_hour", {}).get("resetsAt")),
+                    clean(lane.get("seven_day", {}).get("resetsAt")),
+                    clean(lane.get("state", "?")),
+                ]
+            )
+        )
+
+
+def checked_name(name, allow_default=False):
+    if name == "default" and allow_default:
+        return name
+    if name == "default" or not NAME.match(name or ""):
+        raise Refused(f"account name {name!r}: use lowercase letters, digits and -, not 'default'")
+    return name
+
+
+def cmd_add(args):
+    name = checked_name(args[0] if args else "")
+    path = account_dir(name)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+    for item in SHARED:
+        source = os.path.join(default_dir(), item)
+        target = os.path.join(path, item)
+        if os.path.lexists(source) and not os.path.lexists(target):
+            os.symlink(source, target)
+    write_profile(name)
+    write_profile("default")
+    print(f"ok\tadded\t{name}")
+
+
+def cmd_sync(_args):
+    for name in accounts():
+        write_profile(name)
+    print("ok\tsynced")
+
+
+def cmd_prefer(args):
+    name = args[0] if args else ""
+    if name not in accounts():
+        raise Refused(f"no account {name!r}")
+    os.makedirs(state_dir(), exist_ok=True)
+    with open(os.path.join(state_dir(), "preferred"), "w") as f:
+        f.write(name + "\n")
+    print(f"ok\tpreferred\t{name}")
+
+
+def cmd_remove(args):
+    name = checked_name(args[0] if args else "")
+    path = profile_path(name)
+    if marked(path) != name:
+        raise Refused(f"{path} was not written by thurbox-claude-accounts")
+    os.remove(path)
+    print(f"ok\tremoved\t{name}\t{account_dir(name)}")
+
+
+def fleet(*args, stdin=None, check=True):
+    done = subprocess.run(["fleet", *args], input=stdin, capture_output=True, text=True, timeout=60)
+    if check and done.returncode != 0:
+        raise Refused(f"fleet {' '.join(args[:2])}: {done.stderr.strip() or done.returncode}")
+    return done
+
+
+def get_task(name):
+    done = fleet("get", "task", name, check=False)
+    if done.returncode != 0:
+        return None
+    return json.loads(done.stdout)
+
+
+def account_of_harness(harness):
+    if harness in DEFAULT_HARNESSES:
+        return "default"
+    for name in accounts():
+        if harness == harness_of(name):
+            return name
+    return None
+
+
+def find_transcript(directory, conversation):
+    projects = os.path.join(directory, "projects")
+    try:
+        slugs = sorted(os.listdir(projects))
+    except OSError:
+        slugs = []
+    for slug in slugs:
+        if os.path.isfile(os.path.join(projects, slug, conversation + ".jsonl")):
+            return slug
+    return None
+
+
+def copy_transcript(source_dir, target_dir, conversation):
+    slug = find_transcript(source_dir, conversation)
+    if not slug:
+        raise Refused(f"no transcript {conversation}.jsonl under {source_dir}/projects")
+    source = os.path.join(source_dir, "projects", slug)
+    target = os.path.join(target_dir, "projects", slug)
+    os.makedirs(target, exist_ok=True)
+    file = conversation + ".jsonl"
+    if os.path.exists(os.path.join(target, file)) and not filecmp.cmp(
+        os.path.join(source, file), os.path.join(target, file), shallow=False
+    ):
+        raise Refused(f"{target}/{file} exists and differs: left as it is")
+    shutil.copy2(os.path.join(source, file), os.path.join(target, file))
+    if os.path.isdir(os.path.join(source, conversation)):
+        shutil.copytree(
+            os.path.join(source, conversation), os.path.join(target, conversation), dirs_exist_ok=True
+        )
+
+
+def wait_confirmed(name, conversation):
+    deadline = time.monotonic() + float(os.environ.get("CLAUDE_ACCOUNTS_MOVE_TIMEOUT", "180"))
+    poll = float(os.environ.get("CLAUDE_ACCOUNTS_POLL", "2"))
+    while time.monotonic() < deadline:
+        status = (get_task(name) or {}).get("status") or {}
+        if status.get("conversation") == conversation and status.get("agentState") in CONFIRMED_STATES:
+            return True
+        time.sleep(poll)
+    return False
+
+
+def cmd_move(args):
+    if len(args) != 2:
+        raise Refused("usage: move <task> <account>")
+    task_name, target = args
+    if target not in accounts():
+        raise Refused(f"no account {target!r}")
+    task = get_task(task_name)
+    if not task:
+        raise Refused(f"no Task {task_name!r}")
+    spec, status = task.get("spec") or {}, task.get("status") or {}
+    labels = (task.get("metadata") or {}).get("labels") or {}
+    source = account_of_harness(spec.get("harness") or (status.get("execution") or {}).get("harness"))
+    if source is None:
+        raise Refused(f"{task_name} does not run a Claude account this mod knows")
+    if source == target:
+        raise Refused(f"{task_name} already runs on {target}")
+    conversation = status.get("conversation")
+    if not conversation:
+        raise Refused(f"{task_name} has no conversation yet")
+    workspace = status.get("workspace") or {}
+    if workspace.get("host", "local") != "local" or spec.get("host", "local") != "local":
+        raise Refused(f"{task_name} runs on another place: only local sessions move")
+    paused = status.get("sessionState") in ("Paused", "Stopped")
+    if not paused and status.get("agentState") != "idle":
+        raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
+    if labels.get(MOVED_TO):
+        raise Refused(f"{task_name} was already moved to {labels[MOVED_TO]}")
+
+    copy_transcript(account_dir(source), account_dir(target), conversation)
+    write_profile("default")
+    new_name = f"{task_name}-{target}"
+    existing = get_task(new_name)
+    if existing and ((existing.get("metadata") or {}).get("labels") or {}).get(MOVED_FROM) != task_name:
+        raise Refused(f"a Task named {new_name} exists and is not this move's")
+    if not existing:
+        display = labels.get(NAME_LABEL, task_name)
+        manifest = {
+            "apiVersion": "fleet/v1alpha1",
+            "kind": "Task",
+            "metadata": {"name": new_name, "labels": {NAME_LABEL: display, MOVED_FROM: task_name}},
+            "spec": {
+                "harness": harness_of(target),
+                "host": "local",
+                "workspace": ["file://" + d for d in workspace.get("dirs") or []],
+                "env": {RESUME: conversation},
+                "dispatch": True,
+            },
+        }
+        fleet("apply", "--create-only", "-f", "-", stdin=json.dumps(manifest))
+    if not wait_confirmed(new_name, conversation):
+        fleet("delete", "task", new_name, check=False)
+        raise Refused(
+            f"{new_name} did not resume {conversation}: removed it, {task_name} is unchanged"
+        )
+    display = labels.get(NAME_LABEL, task_name)
+    fleet("label", "task", task_name, f"{MOVED_TO}={new_name}", f"{NAME_LABEL}={display} (moved)")
+    if not paused:
+        fleet("pause", task_name, check=False)
+    print(f"ok\tmoved\t{task_name}\t{new_name}\t{target}")
+
+
+VERBS = {
+    "list": cmd_list,
+    "add": cmd_add,
+    "sync": cmd_sync,
+    "prefer": cmd_prefer,
+    "remove": cmd_remove,
+    "move": cmd_move,
+}
+
+
+def main(argv):
+    verb = VERBS.get(argv[0] if argv else "")
+    if not verb:
+        print("error\tusage: claude-accounts list|add|sync|prefer|remove|move", flush=True)
+        return 2
+    try:
+        verb(argv[1:])
+    except Refused as why:
+        print(f"error\t{why}", flush=True)
+        return 1
+    except (OSError, subprocess.SubprocessError, ValueError) as why:
+        print(f"error\t{type(why).__name__}: {why}", flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

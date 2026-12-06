@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+import json, os, sys
+
+root = os.environ["FAKE_FLEET"]
+tasks = os.path.join(root, "tasks")
+os.makedirs(tasks, exist_ok=True)
+args = sys.argv[1:]
+with open(os.path.join(root, "calls.log"), "a") as log:
+    log.write(" ".join(args) + "\n")
+
+
+def path(name):
+    return os.path.join(tasks, name + ".json")
+
+
+def load(name):
+    if not os.path.exists(path(name)):
+        print(f"error: Task/{name} not found", file=sys.stderr)
+        sys.exit(4)
+    return json.load(open(path(name)))
+
+
+def save(task):
+    json.dump(task, open(path(task["metadata"]["name"]), "w"))
+
+
+verb = args[0]
+if verb == "get":
+    task = load(args[2])
+    if os.environ.get("FAKE_FLEET_RESUMES") == "1" and task["spec"].get("env", {}).get("CLAUDE_ACCOUNTS_RESUME"):
+        task.setdefault("status", {}).update(
+            conversation=task["spec"]["env"]["CLAUDE_ACCOUNTS_RESUME"], agentState="idle", sessionState="Running"
+        )
+    print(json.dumps(task))
+elif verb == "apply":
+    task = json.load(sys.stdin)
+    if "--create-only" in args and os.path.exists(path(task["metadata"]["name"])):
+        print("error: name taken", file=sys.stderr)
+        sys.exit(5)
+    task.setdefault("status", {})
+    save(task)
+elif verb == "pause":
+    task = load(args[1])
+    task["status"]["sessionState"] = "Paused"
+    save(task)
+elif verb == "label":
+    task = load(args[2])
+    labels = task["metadata"].setdefault("labels", {})
+    for pair in args[3:]:
+        key, value = pair.split("=", 1)
+        labels[key] = value
+    save(task)
+elif verb == "delete":
+    os.remove(path(args[2]))
+else:
+    print("unsupported: " + " ".join(args), file=sys.stderr)
+    sys.exit(2)

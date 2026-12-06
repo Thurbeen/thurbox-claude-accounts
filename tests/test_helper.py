@@ -1,0 +1,251 @@
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import tomllib
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPER = os.path.join(HERE, "..", "bin", "claude-accounts")
+FAKES = os.path.join(HERE, "fakes")
+MOCK_EMAIL = "someone@example.invalid"
+
+
+def rows(out, kind="account"):
+    return [line.split("\t") for line in out.splitlines() if line.startswith(kind + "\t")]
+
+
+class Sandbox(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="cacct-")
+        self.home = os.path.join(self.root, "home")
+        self.fleet_dir = os.path.join(self.root, "fleet")
+        os.makedirs(os.path.join(self.home, ".claude", "skills"))
+        os.makedirs(os.path.join(self.home, ".config", "fleet"))
+        with open(os.path.join(self.home, ".claude", "settings.json"), "w") as f:
+            f.write("{}")
+        self.login("default", plan="max")
+        self.env = {
+            "HOME": self.home,
+            "PATH": FAKES + os.pathsep + os.environ["PATH"],
+            "FAKE_FLEET": self.fleet_dir,
+            "FAKE_QUOTA": os.path.join(self.root, "quota.json"),
+            "CLAUDE_ACCOUNTS_POLL": "0.05",
+        }
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def dir_of(self, account):
+        return os.path.join(self.home, ".claude" if account == "default" else ".claude-" + account)
+
+    def login(self, account, plan="pro"):
+        os.makedirs(self.dir_of(account), exist_ok=True)
+        with open(os.path.join(self.dir_of(account), "fake-auth.json"), "w") as f:
+            json.dump(
+                {
+                    "loggedIn": True,
+                    "email": MOCK_EMAIL,
+                    "subscriptionType": plan,
+                    "loginExpiresAt": "2027-01-01T00:00:00Z",
+                },
+                f,
+            )
+
+    def run_helper(self, *args, ok=True, extra=None):
+        env = dict(self.env, **(extra or {}))
+        done = subprocess.run(
+            ["python3", HELPER, *args], env=env, capture_output=True, text=True, timeout=60
+        )
+        if ok:
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        else:
+            self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertNotIn(MOCK_EMAIL, done.stdout + done.stderr)
+        return done.stdout
+
+    def profile(self, account):
+        path = os.path.join(self.home, ".config", "fleet", "harnesses", f"claude-{account}.toml")
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+
+
+class ListAccounts(Sandbox):
+    def test_default_account_shows_login_plan_and_quota_without_email(self):
+        with open(self.env["FAKE_QUOTA"], "w") as f:
+            json.dump(
+                {
+                    "providers": [
+                        {
+                            "provider": "claude",
+                            "accountLocator": {"kind": "config-dir", "path": self.dir_of("default")},
+                            "state": {"status": "fresh"},
+                            "windows": [
+                                {"id": "five_hour", "percentRemaining": 34, "resetsAt": "2026-12-06T20:30:00Z"},
+                                {"id": "seven_day", "percentRemaining": 59, "resetsAt": "2026-12-08T17:00:00Z"},
+                            ],
+                        }
+                    ]
+                },
+                f,
+            )
+        [row] = rows(self.run_helper("list"))
+        self.assertEqual(row[1:4], ["default", self.dir_of("default"), "claude"])
+        self.assertEqual(row[5:8], ["yes", "2027-01-01T00:00:00Z", "max"])
+        self.assertEqual(row[8:11], ["34", "59", "2026-12-06T20:30:00Z"])
+
+    def test_quota_failure_is_unknown_not_zero(self):
+        [row] = rows(self.run_helper("list"))
+        self.assertEqual(row[8:10], ["?", "?"])
+
+
+class AddAccount(Sandbox):
+    def test_add_makes_a_private_dir_shares_settings_and_writes_profiles(self):
+        out = self.run_helper("add", "work")
+        self.assertIn("ok\tadded\twork", out)
+        work = self.dir_of("work")
+        self.assertEqual(stat.S_IMODE(os.stat(work).st_mode), 0o700)
+        self.assertEqual(os.readlink(os.path.join(work, "settings.json")), os.path.join(self.dir_of("default"), "settings.json"))
+        self.assertTrue(os.path.islink(os.path.join(work, "skills")))
+        self.assertFalse(os.path.exists(os.path.join(work, "CLAUDE.md")))
+        profile = self.profile("work")
+        self.assertEqual(profile["name"], "claude-work")
+        self.assertEqual(profile["launch"]["env"]["CLAUDE_CONFIG_DIR"], work)
+        self.assertEqual(profile["screen"]["rules"], "claude")
+        self.assertEqual(profile["login"]["check"]["args"][:2], ["env", "CLAUDE_CONFIG_DIR=" + work])
+        self.assertNotIn("CLAUDE_CONFIG_DIR", self.profile("default")["launch"]["env"])
+        accounts = {row[1]: row for row in rows(self.run_helper("list"))}
+        self.assertEqual(accounts["work"][3], "claude-work")
+        self.assertEqual(accounts["work"][5], "no")
+
+    def test_add_refuses_bad_names_and_is_idempotent(self):
+        for name in ["default", "Work", "a/b", "", "-x"]:
+            self.run_helper("add", name, ok=False)
+        self.run_helper("add", "work")
+        self.login("work")
+        self.run_helper("add", "work")
+        self.assertTrue(os.path.exists(os.path.join(self.dir_of("work"), "fake-auth.json")))
+
+
+class PreferAndRemove(Sandbox):
+    def test_prefer_marks_one_account_and_remove_keeps_the_dir(self):
+        self.run_helper("add", "work")
+        self.run_helper("prefer", "work")
+        accounts = {row[1]: row for row in rows(self.run_helper("list"))}
+        self.assertEqual((accounts["work"][4], accounts["default"][4]), ("1", "0"))
+        self.run_helper("remove", "work")
+        self.assertTrue(os.path.isdir(self.dir_of("work")))
+        accounts = {row[1]: row for row in rows(self.run_helper("list"))}
+        self.assertEqual(set(accounts), {"default"})
+        self.assertEqual(accounts["default"][4], "1")
+
+    def test_remove_refuses_a_profile_it_did_not_write(self):
+        path = os.path.join(self.home, ".config", "fleet", "harnesses")
+        os.makedirs(path)
+        with open(os.path.join(path, "claude-mine.toml"), "w") as f:
+            f.write('name = "claude-mine"\nprogram = "claude"\n')
+        self.run_helper("remove", "mine", ok=False)
+        self.assertTrue(os.path.exists(os.path.join(path, "claude-mine.toml")))
+
+
+class Launcher(Sandbox):
+    def launch(self, args, resume=None):
+        self.run_helper("add", "work")
+        launch = self.profile("work")["launch"]
+        env = dict(self.env, **launch["env"])
+        if resume:
+            env["CLAUDE_ACCOUNTS_RESUME"] = resume
+        done = subprocess.run(
+            ["sh", *launch["args"], *args], env=env, capture_output=True, text=True, check=True
+        )
+        return json.loads(done.stdout)["argv"]
+
+    def test_resume_is_added_once_and_only_when_fleet_gave_none(self):
+        self.assertEqual(self.launch([], resume="c1")[-2:], ["--resume", "c1"])
+        self.assertEqual(self.launch(["--resume", "c2"], resume="c1")[-2:], ["--resume", "c2"])
+        self.assertNotIn("--resume", self.launch([]))
+        self.assertIn("--settings", self.launch([]))
+
+
+class Move(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.ws = os.path.join(self.root, "ws")
+        os.makedirs(self.ws)
+        self.slug = os.path.join(self.dir_of("default"), "projects", "-ws")
+        os.makedirs(os.path.join(self.slug, "c1", "subagents"))
+        with open(os.path.join(self.slug, "c1.jsonl"), "w") as f:
+            f.write('{"type":"user"}\n')
+        self.run_helper("add", "work")
+        self.task("orig", harness="claude", conversation="c1", agent="idle")
+
+    def task(self, name, harness, conversation, agent):
+        os.makedirs(os.path.join(self.fleet_dir, "tasks"), exist_ok=True)
+        with open(os.path.join(self.fleet_dir, "tasks", name + ".json"), "w") as f:
+            json.dump(
+                {
+                    "metadata": {"name": name, "labels": {"thurbox.dev/name": "Fix login"}},
+                    "spec": {"harness": harness, "host": "local", "workspace": ["git+file:///repo?branch=b#main"]},
+                    "status": {
+                        "workspace": {"dirs": [self.ws], "host": "local"},
+                        "conversation": conversation,
+                        "agentState": agent,
+                        "sessionState": "Running",
+                    },
+                },
+                f,
+            )
+
+    def load(self, name):
+        path = os.path.join(self.fleet_dir, "tasks", name + ".json")
+        return json.load(open(path)) if os.path.exists(path) else None
+
+    def test_move_copies_the_transcript_and_retires_the_original_only_once_confirmed(self):
+        out = self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+        self.assertIn("ok\tmoved\torig\torig-work", out)
+        self.assertTrue(os.path.exists(os.path.join(self.slug, "c1.jsonl")))
+        copied = os.path.join(self.dir_of("work"), "projects", "-ws")
+        self.assertTrue(os.path.exists(os.path.join(copied, "c1.jsonl")))
+        self.assertTrue(os.path.isdir(os.path.join(copied, "c1", "subagents")))
+        moved = self.load("orig-work")
+        self.assertEqual(moved["spec"]["harness"], "claude-work")
+        self.assertEqual(moved["spec"]["workspace"], ["file://" + self.ws])
+        self.assertEqual(moved["spec"]["env"], {"CLAUDE_ACCOUNTS_RESUME": "c1"})
+        self.assertEqual(moved["metadata"]["labels"]["thurbox.dev/name"], "Fix login")
+        self.assertEqual(moved["metadata"]["labels"]["claude-accounts.thurbox.dev/moved-from"], "orig")
+        orig = self.load("orig")
+        self.assertEqual(orig["status"]["sessionState"], "Paused")
+        self.assertEqual(orig["metadata"]["labels"]["claude-accounts.thurbox.dev/moved-to"], "orig-work")
+        self.assertEqual(orig["metadata"]["labels"]["thurbox.dev/name"], "Fix login (moved)")
+        calls = open(os.path.join(self.fleet_dir, "calls.log")).read()
+        self.assertLess(calls.index("apply"), calls.index("pause orig"))
+        self.assertNotIn("delete", calls)
+
+    def test_unconfirmed_move_removes_only_the_new_task(self):
+        out = self.run_helper("move", "orig", "work", ok=False, extra={"CLAUDE_ACCOUNTS_MOVE_TIMEOUT": "0.3"})
+        self.assertIn("error\t", out)
+        self.assertIsNone(self.load("orig-work"))
+        self.assertEqual(self.load("orig")["status"]["sessionState"], "Running")
+        self.assertTrue(os.path.exists(os.path.join(self.slug, "c1.jsonl")))
+        self.assertTrue(os.path.isdir(self.ws))
+
+    def test_move_refuses_a_busy_same_account_or_conversationless_session(self):
+        self.task("busy", harness="claude", conversation="c1", agent="working")
+        self.run_helper("move", "busy", "work", ok=False)
+        self.run_helper("move", "orig", "default", ok=False)
+        self.task("fresh", harness="claude", conversation=None, agent="idle")
+        self.run_helper("move", "fresh", "work", ok=False)
+        self.run_helper("move", "orig", "nobody", ok=False)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.fleet_dir, "tasks"))), ["busy.json", "fresh.json", "orig.json"])
+
+    def test_a_paused_session_can_move(self):
+        orig = self.load("orig")
+        orig["status"].update(agentState=None, sessionState="Paused")
+        json.dump(orig, open(os.path.join(self.fleet_dir, "tasks", "orig.json"), "w"))
+        self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+
+
+if __name__ == "__main__":
+    unittest.main()

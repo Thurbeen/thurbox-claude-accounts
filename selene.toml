@@ -1,0 +1,9 @@
+std = "thurbox"
+exclude = ["tests/**"]
+
+[lints]
+unused_variable = "warn"
+shadowing = "allow"
+almost_swapped = "deny"
+undefined_variable = "deny"
+unscoped_variables = "deny"
