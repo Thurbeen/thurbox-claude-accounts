@@ -22,8 +22,14 @@ Requirements:
 - `python3` on PATH. The helper `bin/claude-accounts` uses only its standard
   library.
 - `sh` on PATH. A session's agent starts through it.
-- Optional: [quota-axi](https://github.com/kunchenguid/quota-axi) 0.1.58 or
-  later, for the quota columns. Without it the columns show `?`.
+
+The quota bars come from the helper. For each account it reads the OAuth
+access token that Claude Code stores in `<config dir>/.credentials.json` and
+asks `https://api.anthropic.com/api/oauth/usage` for the account's usage. The
+token goes to that address only. The helper never prints it, never stores it
+elsewhere and never refreshes it: an expired token gives no bar until Claude
+Code refreshes it. Where Claude Code keeps the token elsewhere (the macOS
+Keychain), the accounts show no bars.
 
 The pane declares two capabilities: `run`, to run the helper, and `sessions`,
 to create a session.
@@ -93,8 +99,9 @@ sessions run on the account. A logged-out account says so, and `enter` on it sho
 The title counts the accounts and how many are low.
 
 Every session row in the session list carries a `◆<account>` chip, coloured
-like that account's tighter window, or red when it is logged out. The chip
-works with the bundled session list and with thurbox-status-cards.
+like that account's tighter window, or red when it is logged out. A row gets
+the chip when its node carries the session's id with the class
+`session-row`, or when all its spans carry that id.
 
 ## Moving a session
 
@@ -150,11 +157,11 @@ label, copies nothing again, and continues from step 4.
 
 ## Limits
 
-- Fleet reads harness profiles when `fleet up` starts. When `a` adds an
-  account, the helper restarts Fleet's service (`fleet service restart`) so it
-  loads `claude-<name>`; the sessions keep running. A `fleet up` that runs
-  outside a service is not restarted: the pane says to restart it before the
-  account's first session.
+- Fleet reads harness profiles when `fleet up` starts, and the mod never
+  restarts Fleet. When `a` writes a new or changed profile, the pane says that
+  Fleet must restart before the account can start sessions, and shows the
+  command: `fleet service restart`, or `restart fleet up` when Fleet runs
+  outside a service. Until then, a session on the account fails to start.
 
 - thurbox finds a Claude transcript in its own `CLAUDE_CONFIG_DIR` only. A
   thurbox feature that reads transcripts may not find one of a session on
@@ -164,12 +171,59 @@ label, copies nothing again, and continues from step 4.
   profiles again.
 - Tested on Linux only. Windows is not supported: the launcher needs `sh`.
 
+## Interface
+
+What the mod reads and what it exposes, so another mod or your own agent can
+work with it. The mod reads nothing from other mods and writes nothing for
+them.
+
+### Reads
+
+| What | Exact name | Shape |
+| --- | --- | --- |
+| Config directories | `~/.claude`, `~/.claude-<name>` | Claude Code config directories |
+| Login | `claude auth status --json`, run with `CLAUDE_CONFIG_DIR` | `loggedIn`, `loginExpiresAt`, `subscriptionType` or `planTier` |
+| Token for the quota | `<config dir>/.credentials.json` | `claudeAiOauth.accessToken`, `claudeAiOauth.expiresAt` (ms) |
+| Usage | `GET https://api.anthropic.com/api/oauth/usage` | `five_hour` and `seven_day`, each `{ utilization, resets_at }` |
+| Preferred account | `$XDG_STATE_HOME/thurbox-claude-accounts/preferred` | one account name |
+| Fleet | `fleet list tasks --json`, `fleet get task`, `fleet service status` | Fleet's JSON |
+| thurbox | `thurbox.sessions`, `thurbox.repos`, `store.selected` | thurbox API 6 |
+| Environment | `CLAUDE_ACCOUNTS_MOVE_TIMEOUT` | seconds, default 180 |
+
+### Exposes
+
+| What | Exact name | Shape |
+| --- | --- | --- |
+| Account list | `store.accounts.claude` | `{ { name = "default", home = "/home/you/.claude" }, { name = "<name>", home = "<config dir>" }, … }`, default first, refreshed at each read. Other keys of `store.accounts` are kept |
+| Fleet harnesses | `<Fleet config dir>/harnesses/claude-<name>.toml`, `claude-default.toml` | Fleet harness profiles, first line `# thurbox-claude-accounts account=<name> dir=<dir>` |
+| Task labels | `claude-accounts.thurbox.dev/moved-from`, `claude-accounts.thurbox.dev/moved-to` | Task names |
+| Task environment | `CLAUDE_ACCOUNTS_RESUME` | a conversation id, set on a moved Task |
+| Palette actions | `claudeaccounts.toggle`, `claudeaccounts.new_on_preferred`, `claudeaccounts.add_open`, `claudeaccounts.refresh_open` | no arguments |
+| Catalog action | `claudeaccounts.select` | `{ name = "<account>" }`, selects that account in the pane |
+| Key | `Alt+A` | opens the pane |
+| CLI | `bin/claude-accounts list\|add <name>\|sync\|prefer <name>\|remove <name>\|move <task> <account>` | tab-separated lines, below |
+
+The CLI prints one line per result, fields separated by tabs. A refusal is
+`error<TAB><message>` with exit status 1.
+
+| Verb | Output |
+| --- | --- |
+| `list` | per account: `account`, name, config dir, harness, preferred (`1`/`0`), logged in (`yes`/`no`/`?`), login expiry, plan, 5-hour % left, weekly % left, 5-hour reset, weekly reset. Unknown is `?` or `-` |
+| `add <name>` | `ok added <name> <fleet>` |
+| `sync` | `ok synced <fleet>` |
+| `prefer <name>` | `ok preferred <name>` |
+| `remove <name>` | `ok removed <name> <dir>` |
+| `move <task> <account>` | `ok moved <task> <new task> <account>` |
+
+`<fleet>` is `unchanged`, or `restart-needed` followed by the restart command
+(`fleet service restart` or `fleet up`).
+
 ## Develop
 
 | Command | Proves |
 | --- | --- |
 | `selene . && stylua --check .` | The Lua is sound and stays in the mod sandbox |
-| `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against fake `claude`, `fleet` and `quota-axi` |
+| `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against a fake `claude`, a fake `fleet` and a local usage server |
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |

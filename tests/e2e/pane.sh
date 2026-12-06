@@ -54,7 +54,7 @@ fleet_init
 mock_login "$HOME/.claude" max
 for name in work team; do "$HERE/bin/claude-accounts" add "$name" >/dev/null; done
 mock_login "$HOME/.claude-work" pro
-mock_quota "$HOME/.claude=34=59" "$HOME/.claude-work=82=91"
+mock_usage "$HOME/.claude=34=59" "$HOME/.claude-work=82=91"
 "$FLEET" up >"$ROOT/up.log" 2>&1 &
 UP_PID=$!
 
@@ -159,7 +159,8 @@ send -l "review"
 wait_for 'name review▏' "the name field does not echo what is typed"
 shot 07-add
 send Enter
-wait_for 'added review' "the account was not added" 100
+wait_for 'added review. Fleet must restart before review can start sessions:' "adding did not say Fleet must restart" 100
+wait_for 'restart fleet up' "the restart command is not shown" 50
 wait_for 'review +○ logged out' "no review row" 150
 
 log "a double-click starts a session on that account"

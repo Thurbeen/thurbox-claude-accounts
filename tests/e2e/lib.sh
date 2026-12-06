@@ -33,14 +33,19 @@ unset FLEET_SIGNAL_FILE FLEET_EVENT_FILE FLEET_HARNESS FLEET_HARNESS_DIR FLEET_A
 mkdir -p "$HOME/.claude" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$TMUX_TMPDIR"
 FAKES="$ROOT/fakes"
 mkdir -p "$FAKES"
-cp "$HERE"/tests/fakes/claude "$HERE"/tests/fakes/quota-axi "$FAKES"/
+cp "$HERE"/tests/fakes/claude "$FAKES"/
 ln -s "$FLEET" "$FAKES/fleet"
 ln -s "$RUNTIME_MUX" "$FAKES/runtime-mux"
 export PATH="$FAKES:$PATH"
-export FAKE_QUOTA="$ROOT/quota.json"
+USAGE="$ROOT/usage.json"
+coproc USAGE_SERVER { exec "$HERE/tests/fakes/usage-server" "$USAGE"; }
+USAGE_PID=$USAGE_SERVER_PID
+read -r USAGE_PORT <&"${USAGE_SERVER[0]}"
+export CLAUDE_ACCOUNTS_USAGE_URL="http://127.0.0.1:$USAGE_PORT/usage"
 SCREEN=""
 
 stop_all() {
+  [ -n "${USAGE_PID:-}" ] && kill "$USAGE_PID" >/dev/null 2>&1 || true
   [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 || true
   [ -n "$SCREEN" ] && tmux -L "$SCREEN" kill-server >/dev/null 2>&1 || true
   tmux -L "$THURBOX_SOCKET" kill-server >/dev/null 2>&1 || true
@@ -55,22 +60,23 @@ mock_login() {
   local dir="$1" plan="$2"
   mkdir -p "$dir"
   printf '{"loggedIn":true,"email":"mock@example.invalid","subscriptionType":"%s","loginExpiresAt":"2027-03-01T00:00:00Z"}\n' "$plan" >"$dir/fake-auth.json"
+  printf '{"claudeAiOauth":{"accessToken":"mock-%s","expiresAt":4102444800000}}\n' "$(basename "$dir")" >"$dir/.credentials.json"
 }
 
-mock_quota() {
-  python3 - "$FAKE_QUOTA" "$@" <<'PY'
-import json, sys, datetime
+mock_usage() {
+  python3 - "$USAGE" "$@" <<'PY'
+import json, os, sys, datetime
 now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 at = lambda **d: (now + datetime.timedelta(**d)).isoformat()
 out, *pairs = sys.argv[1:]
-lanes = []
+answers = {}
 for pair in pairs:
     path, five, week = pair.split("=")
-    lanes.append({"provider": "claude", "accountLocator": {"kind": "config-dir", "path": path},
-                  "state": {"status": "fresh"},
-                  "windows": [{"id": "five_hour", "percentRemaining": int(five), "resetsAt": at(hours=2, minutes=31)},
-                              {"id": "seven_day", "percentRemaining": int(week), "resetsAt": at(days=3, hours=4)}]})
-json.dump({"providers": lanes}, open(out, "w"))
+    answers["mock-" + os.path.basename(path)] = {
+        "five_hour": {"utilization": 100 - int(five), "resets_at": at(hours=2, minutes=31)},
+        "seven_day": {"utilization": 100 - int(week), "resets_at": at(days=3, hours=4)},
+    }
+json.dump(answers, open(out, "w"))
 PY
 }
 

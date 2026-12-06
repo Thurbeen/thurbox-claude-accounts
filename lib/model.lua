@@ -40,7 +40,6 @@ function M.parse(stdout)
         week = tonumber(known(f[10]) or ""),
         session_reset = known(f[11]),
         week_reset = known(f[12]),
-        quota_state = known(f[13]),
       }
     end
   end
@@ -92,48 +91,6 @@ function M.preferred(accounts)
     end
   end
   return (accounts or {})[1]
-end
-
-local function days_from_civil(y, m, d)
-  y = m <= 2 and y - 1 or y
-  local era = math.floor((y >= 0 and y or y - 399) / 400)
-  local yoe = y - era * 400
-  local doy = math.floor((153 * (m + (m > 2 and -3 or 9)) + 2) / 5) + d - 1
-  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-  return era * 146097 + doe - 719468
-end
-
-function M.iso_ms(text)
-  local y, mo, d, h, mi, s = (text or ""):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then
-    return nil
-  end
-  local offset = 0
-  local sign, oh, om = text:match("([+-])(%d%d):(%d%d)$")
-  if sign then
-    offset = (tonumber(oh) * 60 + tonumber(om)) * 60 * (sign == "+" and 1 or -1)
-  end
-  local days = days_from_civil(tonumber(y), tonumber(mo), tonumber(d))
-  local seconds = days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s) - offset
-  return seconds * 1000
-end
-
-function M.until_text(now_ms, iso)
-  local at = M.iso_ms(iso)
-  if not at or not now_ms then
-    return nil
-  end
-  local minutes = math.floor((at - now_ms) / 60000)
-  if minutes <= 0 then
-    return at > now_ms and "1m" or "now"
-  end
-  if minutes < 60 then
-    return ("%dm"):format(minutes)
-  end
-  if minutes < 24 * 60 then
-    return ("%dh%02dm"):format(math.floor(minutes / 60), minutes % 60)
-  end
-  return ("%dd%dh"):format(math.floor(minutes / 1440), math.floor((minutes % 1440) / 60))
 end
 
 function M.quote(word)
@@ -231,6 +188,24 @@ local function chip_into(spans, chip)
       return
     end
   end
+end
+
+function M.publish_accounts(current, accounts)
+  local out = {}
+  for key, value in pairs(type(current) == "table" and current or {}) do
+    out[key] = value
+  end
+  local list = {}
+  for _, account in ipairs(accounts or {}) do
+    local entry = { name = account.name, home = account.dir }
+    if account.name == "default" then
+      table.insert(list, 1, entry)
+    else
+      list[#list + 1] = entry
+    end
+  end
+  out.claude = list
+  return out
 end
 
 function M.tag_tree(node, accounts_by_session, tag_of)

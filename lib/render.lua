@@ -53,6 +53,7 @@ local function strip(view)
   end
   if view.note then
     local colour = view.note.level == "bad" and theme.bad
+      or view.note.level == "warn" and theme.warn
       or view.note.level == "ok" and theme.ok
       or theme.muted
     return { { text = " " .. view.note.text, style = { fg = colour } } }

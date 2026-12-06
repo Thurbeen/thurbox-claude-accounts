@@ -23,8 +23,8 @@ local function eq(got, want, what)
 end
 
 local LIST = table.concat({
-  "account\tdefault\t/h/.claude\tclaude\t0\tyes\t2027-01-01T00:00:00Z\tmax\t34\t59\t2026-12-06T20:30:00Z\t2026-12-08T17:00:00Z\tfresh",
-  "account\twork\t/h/.claude-work\tclaude-work\t1\tno\t-\t-\t?\t?\t-\t-\tauth_required",
+  "account\tdefault\t/h/.claude\tclaude\t0\tyes\t2027-01-01T00:00:00Z\tmax\t34\t59\t2026-12-06T20:30:00Z\t2026-12-08T17:00:00Z",
+  "account\twork\t/h/.claude-work\tclaude-work\t1\tno\t-\t-\t?\t?\t-\t-",
   "noise",
 }, "\n")
 
@@ -39,7 +39,6 @@ check("parse reads every account row and keeps unknown as nil", function()
   eq(d.plan, "max")
   eq(d.session, 34)
   eq(d.week, 59)
-  eq(d.session_reset, "2026-12-06T20:30:00Z")
   eq(w.preferred, true)
   eq(w.logged, "no")
   eq(w.plan, nil)
@@ -96,16 +95,21 @@ check("the preferred account, default when none is marked", function()
   eq(model.preferred(accounts).name, "default")
 end)
 
-check("time until a reset, from the host clock", function()
-  local now = model.iso_ms("2026-12-06T18:00:00Z")
-  eq(model.iso_ms("1970-01-01T00:00:01Z"), 1000)
-  eq(model.until_text(now, "2026-12-06T20:30:00.164420+00:00"), "2h30m")
-  eq(model.until_text(now, "2026-12-08T17:00:00Z"), "1d23h")
-  eq(model.until_text(now, "2026-12-06T18:00:30Z"), "1m")
-  eq(model.until_text(now, "2026-12-06T17:00:00Z"), "now")
-  eq(model.until_text(now, nil), nil)
-  eq(model.until_text(nil, "2026-12-06T20:30:00Z"), nil)
-end)
+check(
+  "store.accounts.claude lists every account, default first, and keeps other providers",
+  function()
+    local accounts = assert(model.parse(LIST))
+    accounts[1], accounts[2] = accounts[2], accounts[1]
+    local published = model.publish_accounts({ codex = { { name = "x", home = "/x" } } }, accounts)
+    eq(#published.claude, 2, "claude entries")
+    eq(published.claude[1].name, "default", "default first")
+    eq(published.claude[1].home, "/h/.claude", "default home")
+    eq(published.claude[2].name, "work", "work")
+    eq(published.claude[2].home, "/h/.claude-work", "work home")
+    eq(published.codex[1].name, "x", "another provider's accounts stay")
+    eq(model.publish_accounts(nil, accounts).claude[1].name, "default", "an empty store")
+  end
+)
 
 check("a shell word is quoted whole", function()
   eq(model.quote("a b"), "'a b'")
@@ -168,7 +172,7 @@ check("a bundled session row gets its account chip in its padding", function()
   eq(row_text(row.text[1]), "○ docs-pass    ◆side 9s", "row")
 end)
 
-check("a status-cards row is found by the session id its spans carry", function()
+check("a row whose spans all carry the session id is found by them", function()
   local spans = {
     { text = "▌", id = "s2", role = "card", style = { bg = "b" } },
     { text = "docs-pass        ", id = "s2", role = "card", style = { bg = "b" } },

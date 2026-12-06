@@ -10,8 +10,10 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.request
 
 MARK = "# thurbox-claude-accounts"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 DEFAULT_HARNESSES = {"claude", "claude-code", "claude-default"}
 SHARED = ["settings.json", "CLAUDE.md", "skills", "commands", "agents", "plugins", "keybindings.json"]
@@ -210,37 +212,43 @@ def auth_status(name):
     return answer if isinstance(answer, dict) else {}
 
 
-def quotas(names):
-    env = dict(os.environ)
-    env.pop("CLAUDE_CONFIG_DIR", None)
-    extra = [account_dir(n) for n in names if n != "default"]
-    if extra:
-        env["QUOTA_AXI_CLAUDE_PROFILES"] = os.pathsep.join(extra)
+def usage(name):
     try:
-        done = subprocess.run(
-            ["quota-axi", "--provider", "claude", "--full", "--json", "--max-age", "60s"],
-            env=env, capture_output=True, text=True, timeout=40,
-        )
-        answer = json.loads(done.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+        with open(os.path.join(account_dir(name), ".credentials.json")) as f:
+            oauth = json.load(f).get("claudeAiOauth") or {}
+    except (OSError, ValueError, AttributeError):
         return {}
-    lanes = {}
-    for lane in answer.get("providers", []) if isinstance(answer, dict) else []:
-        locator = lane.get("accountLocator") or {}
-        if lane.get("provider") != "claude" or not locator.get("path"):
-            continue
-        windows = {w.get("id"): w for w in lane.get("windows") or []}
-        lanes[os.path.normpath(locator["path"])] = {
-            "state": (lane.get("state") or {}).get("status", "?"),
-            "five_hour": windows.get("five_hour") or {},
-            "seven_day": windows.get("seven_day") or {},
-        }
-    return lanes
+    token, expires = oauth.get("accessToken"), oauth.get("expiresAt")
+    if not isinstance(token, str) or not token:
+        return {}
+    if isinstance(expires, (int, float)) and expires <= time.time() * 1000:
+        return {}
+    request = urllib.request.Request(
+        os.environ.get("CLAUDE_ACCOUNTS_USAGE_URL", USAGE_URL),
+        headers={
+            "Authorization": "Bearer " + token,
+            "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "thurbox-claude-accounts",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            data = json.load(answer)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def percent(window):
-    value = window.get("percentRemaining")
-    return str(round(value)) if isinstance(value, (int, float)) else "?"
+def window(data, key):
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def remaining(window_data):
+    used = window_data.get("utilization")
+    if not isinstance(used, (int, float)) or isinstance(used, bool):
+        return "?"
+    return str(round(max(0.0, min(100.0, 100 - used))))
 
 
 def clean(value):
@@ -251,13 +259,13 @@ def cmd_list(_args):
     names = accounts()
     chosen = preferred()
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        quota_job = pool.submit(quotas, names)
+        usage_jobs = [pool.submit(usage, name) for name in names]
         statuses = dict(zip(names, pool.map(auth_status, names)))
-        lanes = quota_job.result()
+        usages = dict(zip(names, (job.result() for job in usage_jobs)))
     for name in names:
         status = statuses[name]
         logged = status.get("loggedIn")
-        lane = lanes.get(os.path.normpath(account_dir(name)), {})
+        five, week = window(usages[name], "five_hour"), window(usages[name], "seven_day")
         print(
             "\t".join(
                 [
@@ -269,11 +277,10 @@ def cmd_list(_args):
                     "yes" if logged is True else "no" if logged is False else "?",
                     clean(status.get("loginExpiresAt")),
                     clean(status.get("subscriptionType") or status.get("planTier")),
-                    percent(lane.get("five_hour", {})),
-                    percent(lane.get("seven_day", {})),
-                    clean(lane.get("five_hour", {}).get("resetsAt")),
-                    clean(lane.get("seven_day", {}).get("resetsAt")),
-                    clean(lane.get("state", "?")),
+                    remaining(five),
+                    remaining(week),
+                    clean(five.get("resets_at")),
+                    clean(week.get("resets_at")),
                 ]
             )
         )
@@ -314,15 +321,9 @@ def cmd_sync(_args):
 def load_profiles(changed):
     if not changed:
         return "unchanged"
-    if fleet("service", "status", check=False).returncode != 0:
-        return "restart-needed"
-    done = fleet("service", "restart", check=False)
-    if done.returncode != 0:
-        raise Refused(
-            "the profile is written, but Fleet did not restart to load it: "
-            f"{done.stderr.strip() or done.returncode}; run fleet service restart"
-        )
-    return "restarted"
+    if fleet("service", "status", check=False).returncode == 0:
+        return "restart-needed\tfleet service restart"
+    return "restart-needed\tfleet up"
 
 
 def cmd_prefer(args):
@@ -480,8 +481,11 @@ def cmd_move(args):
     if not existing:
         if not quiet and status.get("agentState") != "idle":
             raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
-        if load_profiles(write_profile("default")) == "restart-needed":
-            raise Refused("restart fleet up so it loads claude-default, then move again")
+        loaded = load_profiles(write_profile("default"))
+        if loaded != "unchanged":
+            how = loaded.split("\t")[1]
+            how = "restart fleet up" if how == "fleet up" else how
+            raise Refused(f"Fleet must restart to load claude-default ({how}), then move again")
         copy_transcript(account_dir(source), account_dir(target), conversation)
         manifest = {
             "apiVersion": "fleet/v1alpha1",

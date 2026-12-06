@@ -32,12 +32,43 @@ class Sandbox(unittest.TestCase):
             "HOME": self.home,
             "PATH": FAKES + os.pathsep + os.environ["PATH"],
             "FAKE_FLEET": self.fleet_dir,
-            "FAKE_QUOTA": os.path.join(self.root, "quota.json"),
             "CLAUDE_ACCOUNTS_POLL": "0.05",
         }
+        self.usage = os.path.join(self.root, "usage.json")
+        self.server = subprocess.Popen(
+            [os.path.join(FAKES, "usage-server"), self.usage], stdout=subprocess.PIPE, text=True
+        )
+        port = self.server.stdout.readline().strip()
+        self.env["CLAUDE_ACCOUNTS_USAGE_URL"] = f"http://127.0.0.1:{port}/usage"
 
     def tearDown(self):
+        self.server.kill()
+        self.server.wait()
+        self.server.stdout.close()
         shutil.rmtree(self.root)
+
+    def credentials(self, account, token, expires_in_s=3600):
+        import time
+
+        with open(os.path.join(self.dir_of(account), ".credentials.json"), "w") as f:
+            json.dump(
+                {"claudeAiOauth": {"accessToken": token, "expiresAt": int((time.time() + expires_in_s) * 1000)}},
+                f,
+            )
+
+    def answer(self, token, five_used, week_used):
+        answers = json.load(open(self.usage)) if os.path.exists(self.usage) else {}
+        answers[token] = {
+            "five_hour": {"utilization": five_used, "resets_at": "2026-12-06T20:30:00+00:00"},
+            "seven_day": {"utilization": week_used, "resets_at": "2026-12-08T17:00:00+00:00"},
+            "seven_day_opus": None,
+        }
+        with open(self.usage, "w") as f:
+            json.dump(answers, f)
+
+    def seen(self):
+        path = self.usage + ".seen"
+        return open(path).read().split("\n") if os.path.exists(path) else []
 
     def dir_of(self, account):
         return os.path.join(self.home, ".claude" if account == "default" else ".claude-" + account)
@@ -74,32 +105,36 @@ class Sandbox(unittest.TestCase):
 
 
 class ListAccounts(Sandbox):
-    def test_default_account_shows_login_plan_and_quota_without_email(self):
-        with open(self.env["FAKE_QUOTA"], "w") as f:
-            json.dump(
-                {
-                    "providers": [
-                        {
-                            "provider": "claude",
-                            "accountLocator": {"kind": "config-dir", "path": self.dir_of("default")},
-                            "state": {"status": "fresh"},
-                            "windows": [
-                                {"id": "five_hour", "percentRemaining": 34, "resetsAt": "2026-12-06T20:30:00Z"},
-                                {"id": "seven_day", "percentRemaining": 59, "resetsAt": "2026-12-08T17:00:00Z"},
-                            ],
-                        }
-                    ]
-                },
-                f,
-            )
+    def test_default_account_shows_login_and_plan_without_email(self):
         [row] = rows(self.run_helper("list"))
         self.assertEqual(row[1:4], ["default", self.dir_of("default"), "claude"])
         self.assertEqual(row[5:8], ["yes", "2027-01-01T00:00:00Z", "max"])
-        self.assertEqual(row[8:11], ["34", "59", "2026-12-06T20:30:00Z"])
 
-    def test_quota_failure_is_unknown_not_zero(self):
-        [row] = rows(self.run_helper("list"))
-        self.assertEqual(row[8:10], ["?", "?"])
+    def test_quota_is_read_with_each_accounts_own_token(self):
+        self.run_helper("add", "work")
+        self.login("work")
+        self.credentials("default", "tok-default")
+        self.credentials("work", "tok-work")
+        self.answer("tok-default", 34.0, 41)
+        self.answer("tok-work", 82, 9.6)
+        out = self.run_helper("list")
+        accounts = {row[1]: row for row in rows(out)}
+        self.assertEqual(accounts["default"][8:12], ["66", "59", "2026-12-06T20:30:00+00:00", "2026-12-08T17:00:00+00:00"])
+        self.assertEqual(accounts["work"][8:10], ["18", "90"])
+        self.assertIn("tok-default oauth-2025-04-20", self.seen())
+        self.assertNotIn("tok-", out)
+
+    def test_no_bar_without_a_usable_token(self):
+        self.run_helper("add", "work")
+        self.run_helper("add", "gone")
+        self.credentials("default", "tok-expired", expires_in_s=-60)
+        self.credentials("work", "tok-refused")
+        out = self.run_helper("list")
+        accounts = {row[1]: row for row in rows(out)}
+        for name in ("default", "work", "gone"):
+            self.assertEqual(accounts[name][8:10], ["?", "?"], name)
+        self.assertFalse(any(line.startswith("tok-expired") for line in self.seen()), "an expired token was sent")
+        self.assertNotIn("tok-", out)
 
 
 class AddAccount(Sandbox):
@@ -321,37 +356,27 @@ class FleetLoadsNewProfiles(Sandbox):
         with open(path) as f:
             return [line.strip() for line in f]
 
-    def test_a_running_fleet_service_restarts_when_a_profile_is_new(self):
+    def test_a_new_profile_asks_for_a_service_restart_and_restarts_nothing(self):
         self.env["FAKE_FLEET_SERVICE"] = "running"
-        self.assertIn("ok\tadded\twork\trestarted", self.run_helper("add", "work"))
-        self.assertIn("service restart", self.calls())
-
-    def test_an_unchanged_profile_restarts_nothing(self):
-        self.env["FAKE_FLEET_SERVICE"] = "running"
-        self.run_helper("add", "work")
-        before = self.calls().count("service restart")
-        self.assertIn("ok\tadded\twork\tunchanged", self.run_helper("add", "work"))
-        self.assertIn("ok\tsynced\tunchanged", self.run_helper("sync"))
-        self.assertEqual(self.calls().count("service restart"), before)
-
-    def test_without_a_service_the_answer_says_fleet_up_must_restart(self):
-        self.assertIn("ok\tadded\twork\trestart-needed", self.run_helper("add", "work"))
+        self.assertIn("ok\tadded\twork\trestart-needed\tfleet service restart", self.run_helper("add", "work"))
         self.assertNotIn("service restart", self.calls())
 
-    def test_sync_restarts_when_it_rewrites_a_profile(self):
+    def test_without_a_service_it_asks_to_restart_fleet_up(self):
+        self.assertIn("ok\tadded\twork\trestart-needed\tfleet up", self.run_helper("add", "work"))
+        self.assertNotIn("service restart", self.calls())
+
+    def test_an_unchanged_profile_needs_no_restart(self):
+        self.run_helper("add", "work")
+        self.assertIn("ok\tadded\twork\tunchanged", self.run_helper("add", "work"))
+        self.assertIn("ok\tsynced\tunchanged", self.run_helper("sync"))
+
+    def test_sync_asks_for_a_restart_when_it_rewrites_a_profile(self):
         self.env["FAKE_FLEET_SERVICE"] = "running"
         self.run_helper("add", "work")
         with open(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-work.toml"), "a") as f:
             f.write("\n")
-        self.assertIn("ok\tsynced\trestarted", self.run_helper("sync"))
-
-    def test_a_failed_restart_is_an_error_and_keeps_the_profile(self):
-        self.env["FAKE_FLEET_SERVICE"] = "running"
-        self.env["FAKE_FLEET_RESTART_FAILS"] = "1"
-        out = self.run_helper("add", "work", ok=False)
-        self.assertIn("error\t", out)
-        self.assertIn("restart", out)
-        self.assertEqual(self.profile("work")["name"], "claude-work")
+        self.assertIn("ok\tsynced\trestart-needed\tfleet service restart", self.run_helper("sync"))
+        self.assertNotIn("service restart", self.calls())
 
 
 

@@ -66,7 +66,9 @@ end
 local DONE = {
   added = function(f)
     if f[2] == "restart-needed" then
-      return ("added %s: restart fleet up so it loads claude-%s, then log it in"):format(f[1], f[1])
+      return ("added %s. Fleet must restart before %s can start sessions:"):format(f[1], f[1]),
+        "warn",
+        f[3] == "fleet up" and "restart fleet up" or f[3]
     end
     return ("added %s: enter on it shows how to log in"):format(f[1])
   end,
@@ -113,6 +115,7 @@ local function read_list()
   local parsed, err = model.parse(got.stdout)
   if parsed then
     held.accounts, held.error = parsed, nil
+    store.accounts = model.publish_accounts(store.accounts, parsed)
   else
     held.error = got.error or err
   end
@@ -138,7 +141,12 @@ local function poll_job()
   end
   if result.ok then
     local done = DONE[result.verb]
-    say(done and done(result.fields) or result.verb, "ok")
+    if done then
+      local text, level, command_line = done(result.fields)
+      say(text, level or "ok", command_line)
+    else
+      say(result.verb, "ok")
+    end
   else
     say(result.message, "bad")
   end
@@ -463,7 +471,7 @@ return {
     { key = "down", action = "claudeaccounts.next", desc = "next account" },
     { key = "up", action = "claudeaccounts.previous", desc = "previous account" },
     { key = "enter", action = "claudeaccounts.new_session", desc = "new session" },
-    { key = "m", action = "claudeaccounts.move", desc = "move session here" },
+    { key = "m", action = "claudeaccounts.move", desc = "move session" },
     { key = "p", action = "claudeaccounts.prefer", desc = "prefer" },
     { key = "a", action = "claudeaccounts.add", desc = "add" },
     { key = "x", action = "claudeaccounts.remove", desc = "remove" },
