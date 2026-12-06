@@ -58,6 +58,12 @@ end
 
 local DONE = {
   added = function(f)
+    if f[2] == "restart-needed" then
+      return ("added %s: restart fleet up so it loads claude-%s, then press enter on it"):format(
+        f[1],
+        f[1]
+      )
+    end
     return ("added %s: press enter on it to start a session and log in"):format(f[1])
   end,
   preferred = function(f)

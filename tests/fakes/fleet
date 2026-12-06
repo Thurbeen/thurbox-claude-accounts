@@ -59,6 +59,16 @@ elif verb == "label":
         key, value = pair.split("=", 1)
         labels[key] = value
     save(task)
+elif verb == "service":
+    running = os.environ.get("FAKE_FLEET_SERVICE") == "running"
+    if args[1] == "status":
+        sys.exit(0 if running else 3)
+    if args[1] == "restart":
+        if os.environ.get("FAKE_FLEET_RESTART_FAILS") == "1":
+            print("error: unit failed", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0 if running else 3)
+    sys.exit(2)
 elif verb == "delete":
     os.remove(path(args[2]))
 else:

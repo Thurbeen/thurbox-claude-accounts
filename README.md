@@ -148,6 +148,12 @@ label, copies nothing again, and continues from step 4.
 
 ## Limits
 
+- Fleet reads harness profiles when `fleet up` starts. When `a` adds an
+  account, the helper restarts Fleet's service (`fleet service restart`) so it
+  loads `claude-<name>`; the sessions keep running. A `fleet up` that runs
+  outside a service is not restarted: the pane says to restart it before the
+  account's first session.
+
 - thurbox finds a Claude transcript in its own `CLAUDE_CONFIG_DIR` only. A
   thurbox feature that reads transcripts may not find one of a session on
   another account.
@@ -162,6 +168,7 @@ label, copies nothing again, and continues from step 4.
 | --- | --- |
 | `selene . && stylua --check .` | The Lua is sound and stays in the mod sandbox |
 | `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against fake `claude`, `fleet` and `quota-axi` |
+| `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
 | `demo/record.sh` | Re-records the pictures in `media/` from `tests/e2e/pane.sh` |

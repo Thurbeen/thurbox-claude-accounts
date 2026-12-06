@@ -161,10 +161,15 @@ def write_profile(name):
         raise Refused(f"the profile for {name} would not be valid TOML ({why}): nothing written")
     if marked_text(text.splitlines()[0]) != name or parsed.get("name") != harness_of(name):
         raise Refused(f"the path {account_dir(name)!r} cannot be written into a profile: nothing written")
+    if os.path.exists(path):
+        with open(path) as f:
+            if f.read() == text:
+                return False
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         f.write(text)
     os.replace(tmp, path)
+    return True
 
 
 def accounts():
@@ -297,15 +302,27 @@ def cmd_add(args):
         target = os.path.join(path, item)
         if os.path.lexists(source) and not os.path.lexists(target):
             os.symlink(source, target)
-    write_profile(name)
-    write_profile("default")
-    print(f"ok\tadded\t{name}")
+    changed = [write_profile(each) for each in (name, "default")]
+    print(f"ok\tadded\t{name}\t{load_profiles(any(changed))}")
 
 
 def cmd_sync(_args):
-    for name in accounts():
-        write_profile(name)
-    print("ok\tsynced")
+    changed = [write_profile(name) for name in accounts()]
+    print(f"ok\tsynced\t{load_profiles(any(changed))}")
+
+
+def load_profiles(changed):
+    if not changed:
+        return "unchanged"
+    if fleet("service", "status", check=False).returncode != 0:
+        return "restart-needed"
+    done = fleet("service", "restart", check=False)
+    if done.returncode != 0:
+        raise Refused(
+            "the profile is written, but Fleet did not restart to load it: "
+            f"{done.stderr.strip() or done.returncode}; run fleet service restart"
+        )
+    return "restarted"
 
 
 def cmd_prefer(args):
@@ -463,8 +480,9 @@ def cmd_move(args):
     if not existing:
         if not quiet and status.get("agentState") != "idle":
             raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
+        if load_profiles(write_profile("default")) == "restart-needed":
+            raise Refused("restart fleet up so it loads claude-default, then move again")
         copy_transcript(account_dir(source), account_dir(target), conversation)
-        write_profile("default")
         manifest = {
             "apiVersion": "fleet/v1alpha1",
             "kind": "Task",

@@ -154,7 +154,7 @@ class PreferAndRemove(Sandbox):
 
     def test_remove_refuses_while_a_session_runs_on_the_account(self):
         self.run_helper("add", "work")
-        os.makedirs(os.path.join(self.fleet_dir, "tasks"))
+        os.makedirs(os.path.join(self.fleet_dir, "tasks"), exist_ok=True)
         with open(os.path.join(self.fleet_dir, "tasks", "live.json"), "w") as f:
             json.dump({"metadata": {"name": "live"}, "spec": {"harness": "claude-work"}, "status": {}}, f)
         out = self.run_helper("remove", "work", ok=False)
@@ -312,6 +312,47 @@ class Move(Sandbox):
         orig["status"].update(agentState=None, sessionState="Paused")
         json.dump(orig, open(os.path.join(self.fleet_dir, "tasks", "orig.json"), "w"))
         self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+
+class FleetLoadsNewProfiles(Sandbox):
+    def calls(self):
+        path = os.path.join(self.env["FAKE_FLEET"], "calls.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [line.strip() for line in f]
+
+    def test_a_running_fleet_service_restarts_when_a_profile_is_new(self):
+        self.env["FAKE_FLEET_SERVICE"] = "running"
+        self.assertIn("ok\tadded\twork\trestarted", self.run_helper("add", "work"))
+        self.assertIn("service restart", self.calls())
+
+    def test_an_unchanged_profile_restarts_nothing(self):
+        self.env["FAKE_FLEET_SERVICE"] = "running"
+        self.run_helper("add", "work")
+        before = self.calls().count("service restart")
+        self.assertIn("ok\tadded\twork\tunchanged", self.run_helper("add", "work"))
+        self.assertIn("ok\tsynced\tunchanged", self.run_helper("sync"))
+        self.assertEqual(self.calls().count("service restart"), before)
+
+    def test_without_a_service_the_answer_says_fleet_up_must_restart(self):
+        self.assertIn("ok\tadded\twork\trestart-needed", self.run_helper("add", "work"))
+        self.assertNotIn("service restart", self.calls())
+
+    def test_sync_restarts_when_it_rewrites_a_profile(self):
+        self.env["FAKE_FLEET_SERVICE"] = "running"
+        self.run_helper("add", "work")
+        with open(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-work.toml"), "a") as f:
+            f.write("\n")
+        self.assertIn("ok\tsynced\trestarted", self.run_helper("sync"))
+
+    def test_a_failed_restart_is_an_error_and_keeps_the_profile(self):
+        self.env["FAKE_FLEET_SERVICE"] = "running"
+        self.env["FAKE_FLEET_RESTART_FAILS"] = "1"
+        out = self.run_helper("add", "work", ok=False)
+        self.assertIn("error\t", out)
+        self.assertIn("restart", out)
+        self.assertEqual(self.profile("work")["name"], "claude-work")
+
 
 
 if __name__ == "__main__":
