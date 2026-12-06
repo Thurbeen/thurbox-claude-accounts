@@ -1,0 +1,195 @@
+local theme = require("lib.theme")
+local widgets = require("lib.widgets")
+local modal = require("lib.modal")
+local hover = require("lib.hover")
+local looks = require("thurbox-claude-accounts.lib.looks")
+local model = require("thurbox-claude-accounts.lib.model")
+
+local M = {}
+
+local function line(spans, opts)
+  local node = { type = "text", len = 1, text = { spans } }
+  for k, v in pairs(opts or {}) do
+    node[k] = v
+  end
+  return node
+end
+
+local function header(view, width)
+  local s = view.session
+  if view.picking then
+    return {
+      { text = " Move ", style = { fg = theme.warn, bold = true } },
+      { text = s.name, style = { fg = theme.text, bold = true } },
+      { text = " from " .. view.session_account .. " to…", style = { fg = theme.warn } },
+    }
+  end
+  if not s then
+    return { { text = " No session selected", style = { fg = theme.muted } } }
+  end
+  return {
+    { text = " ▸ ", style = { fg = theme.accent } },
+    {
+      text = widgets.truncate(s.name, math.max(8, width - 30)),
+      style = { fg = theme.text, bold = true },
+    },
+    { text = " runs on ", style = { fg = theme.muted } },
+    {
+      text = view.session_account or (s.agent .. " · not a Claude account"),
+      style = { fg = theme.accent, bold = true },
+    },
+  }
+end
+
+local function strip(view)
+  if view.confirm then
+    return { { text = " " .. view.confirm.text, style = { fg = theme.warn, bold = true } } }
+  end
+  if view.job then
+    return { { text = " " .. view.job.label .. "…", style = { fg = theme.warn } } }
+  end
+  if view.error then
+    return { { text = " " .. view.error, style = { fg = theme.bad } } }
+  end
+  if view.note then
+    local colour = view.note.level == "bad" and theme.bad
+      or view.note.level == "ok" and theme.ok
+      or theme.muted
+    return { { text = " " .. view.note.text, style = { fg = colour } } }
+  end
+  return { { text = "" } }
+end
+
+local function hints(view)
+  if view.confirm then
+    return { { "enter", "confirm" }, { "esc", "cancel" } }
+  end
+  if view.picking then
+    return { { "←→↑↓", "target" }, { "enter", "move here" }, { "esc", "cancel" } }
+  end
+  if view.mode == "add" then
+    return { { "enter", "add" }, { "esc", "cancel" } }
+  end
+  return {
+    { "enter", "new session" },
+    { "m", "move" },
+    { "p", "prefer" },
+    { "a", "add" },
+    { "x", "remove" },
+    { "r", "refresh" },
+  }
+end
+
+local function hint_line(view)
+  local spans = {}
+  for _, pair in ipairs(hints(view)) do
+    spans[#spans + 1] = { text = " " .. pair[1], style = { fg = theme.hint } }
+    spans[#spans + 1] = { text = " " .. pair[2] .. " ", style = { fg = theme.muted } }
+  end
+  return spans
+end
+
+local function frame(view, cols, children)
+  local rows = 2
+  for _, child in ipairs(children) do
+    rows = rows + (child.len or 1)
+  end
+  local title = "Claude accounts"
+  return modal.frame(
+    title,
+    { cols = cols, rows = rows, crumbs = view.summary, children = children }
+  )
+end
+
+local function add_spans(view, label)
+  if view.mode == "add" then
+    return {
+      { text = "   name ", style = { fg = theme.accent, bold = true } },
+      { text = (view.field_value or "") .. "▏", style = { fg = theme.text } },
+      { text = "  then log in from its first session", style = { fg = theme.muted } },
+    }
+  end
+  local lit = view.selected == #view.accounts + 1 or hover.id("acct:+")
+  return { { text = "   " .. label, style = { fg = lit and theme.accent or theme.muted } } }
+end
+
+local function target_ok(view, account)
+  return not view.picking or (account.name ~= view.session_account and account.logged ~= "no")
+end
+
+function M.pane(view, ctx)
+  local cols = math.min(88, math.max(60, ctx.width - 4))
+  local children = { line(header(view, cols)), line({}) }
+  for index, account in ipairs(view.accounts) do
+    local ok = target_ok(view, account)
+    local spans = {
+      { text = account.preferred and " ★ " or "   ", style = { fg = theme.accent } },
+      {
+        text = widgets.pad(widgets.truncate(account.name, 10), 11),
+        style = { fg = ok and theme.text or theme.muted, bold = true },
+      },
+      { text = widgets.pad(account.plan or "", 5), style = { fg = theme.muted } },
+    }
+    if account.logged == "no" then
+      spans[#spans + 1] = { text = "○ logged out", style = { fg = theme.bad } }
+      spans[#spans + 1] = { text = " · enter to log in", style = { fg = theme.muted } }
+    else
+      spans[#spans + 1] = { text = "5h ", style = { fg = theme.muted } }
+      for _, s in ipairs(looks.bar(account.session, 10)) do
+        spans[#spans + 1] = s
+      end
+      spans[#spans + 1] = {
+        text = " " .. widgets.pad(account.session and (account.session .. "%") or "?", 4, "right"),
+        style = { fg = looks.tone(account.session), bold = true },
+      }
+      spans[#spans + 1] = { text = "  wk ", style = { fg = theme.muted } }
+      for _, s in ipairs(looks.bar(account.week, 10)) do
+        spans[#spans + 1] = s
+      end
+      spans[#spans + 1] = {
+        text = " " .. widgets.pad(account.week and (account.week .. "%") or "?", 4, "right"),
+        style = { fg = looks.tone(account.week), bold = true },
+      }
+    end
+    local n = #(view.sessions_by[account.name] or {})
+    spans[#spans + 1] = {
+      text = n > 0 and ("  " .. n .. (n == 1 and " session" or " sessions")) or "",
+      style = { fg = theme.muted },
+    }
+    children[#children + 1] = line(spans, {
+      id = "acct:" .. account.name,
+      role = "row",
+      style = index == view.selected and { bg = theme.role("selection_bg") }
+        or (hover.id("acct:" .. account.name) and hover.row_style() or nil),
+    })
+  end
+  children[#children + 1] =
+    line(add_spans(view, "+ add account…"), { id = "acct:+", role = "row" })
+  children[#children + 1] = line({})
+  children[#children + 1] = line(strip(view))
+  children[#children + 1] = line(hint_line(view))
+  return frame(view, cols, children)
+end
+
+function M.tag_rows(tree, accounts)
+  if not accounts then
+    return tree
+  end
+  local by_id = {}
+  for _, session in ipairs(thurbox.sessions or {}) do
+    by_id[session.id] = model.account_of(accounts, session.agent)
+  end
+  local tone_of = {}
+  for _, account in ipairs(accounts) do
+    local tight = account.session
+    if account.week and (not tight or account.week < tight) then
+      tight = account.week
+    end
+    tone_of[account.name] = account.logged == "no" and theme.bad or looks.tone(tight)
+  end
+  return model.tag_tree(tree, by_id, function(name, near)
+    return { text = "◆" .. name, style = { fg = tone_of[name], bg = near and near.bg } }
+  end)
+end
+
+return M

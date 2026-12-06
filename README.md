@@ -4,7 +4,7 @@ Several Claude Code accounts in one thurbox: see each account's login and
 quota, start a session on the account you choose, and move a running session
 to another account with its conversation.
 
-![The accounts pane: three accounts with login, plan, 5-hour and weekly quota, and session counts](media/after-accounts.png)
+![The accounts picker: one line per account with its plan, 5-hour and weekly quota bars and session count](media/after-accounts.png)
 
 ## Install
 
@@ -71,9 +71,9 @@ case.
 
 | Key | Mouse | Action |
 | --- | --- | --- |
-| `j` / `k`, `↓` / `↑` | wheel | select an account |
-| `enter` | double-click | start a session on the account, in the selected session's repository |
-| `m` | | move the selected session to the account (asks first) |
+| `j` / `k`, `↓` / `↑` | wheel, click | select an account |
+| `enter` | double-click | start a session on the account, in the selected session's repository; on **+ add account…**, add one |
+| `m` | | move the selected session: pick the target account, then `enter` (asks first) |
 | `p` | | prefer the account; **new session on the preferred account** in the palette uses it |
 | `a` | | add an account by name |
 | `x` | | remove the account's Fleet profile (asks first); its directory stays. Refused while a Task runs on the account |
@@ -81,16 +81,24 @@ case.
 | `esc` / `q` | click outside | close |
 
 A new account is logged out. Press `enter` on it to start a session, then
-log in inside that session (`/login`). The account's row turns to
-**logged in** on the next refresh.
+log in inside that session (`/login`). The account's row shows its quota on
+the next refresh.
 
-The pane never shows an email address. It shows the plan, the login state,
-the 5-hour and weekly quota left with the time to the 5-hour reset, and how
-many sessions run on the account.
+The pane never shows an email address. It shows one line per account: a ★ on
+the preferred one, the plan, and the 5-hour and weekly quota left as bars. A
+bar turns amber at 70% used and red at 90% used. The line ends with how many
+sessions run on the account. A logged-out account says so, and how to log in.
+The title counts the accounts and how many are low.
+
+Every session row in the session list carries a `◆<account>` chip, coloured
+like that account's tighter window, or red when it is logged out. The chip
+works with the bundled session list and with thurbox-status-cards.
 
 ## Moving a session
 
-`m` moves the selected session to the selected account. The move keeps the
+`m` opens **Move <session> from <account> to…**. Accounts the session cannot
+move to are dimmed, and the cursor starts on the first one it can. `enter`
+asks to confirm, `esc` cancels. The move keeps the
 original until the moved session is confirmed:
 
 1. Refuse unless the session runs on this machine, has a conversation, is
@@ -155,7 +163,7 @@ label, copies nothing again, and continues from step 4.
 | `selene . && stylua --check .` | The Lua is sound and stays in the mod sandbox |
 | `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against fake `claude`, `fleet` and `quota-axi` |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
-| `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, a move, a new account |
+| `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
 | `demo/record.sh` | Re-records the pictures in `media/` from `tests/e2e/pane.sh` |
 
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
@@ -165,4 +173,5 @@ Code's hooks do, and mock accounts. They never read a real login.
 
 | Before | After |
 | --- | --- |
-| ![The command palette has no account command](media/before-palette.png) | ![Moving a session: the moved session runs on work, on the same conversation](media/after-moved.png) |
+| ![The command palette has no account command](media/before-palette.png) | ![Picking the account to move a session to](media/after-pick.png) |
+| ![The session list without account chips](media/before-sessions.png) | ![Moved: the session runs on work, on the same conversation, and its row says so](media/after-moved.png) |

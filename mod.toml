@@ -6,4 +6,4 @@ pane = { source = "plugins/77_claude_accounts.lua", path = "mods/77_claude_accou
 
 [gallery]
 media = "media/after-accounts.png"
-media_alt = "The Claude accounts pane: login, plan, 5-hour and weekly quota, and sessions per account"
+media_alt = "The Claude accounts picker: plan, 5-hour and weekly quota bars, and sessions per account"

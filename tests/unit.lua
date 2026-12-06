@@ -1,4 +1,8 @@
+package.preload["lib.theme"] = function()
+  return { ok = "ok", warn = "warn", bad = "bad", muted = "muted" }
+end
 local model = require("thurbox-claude-accounts.lib.model")
+local looks = require("thurbox-claude-accounts.lib.looks")
 
 local failures, passed = 0, 0
 
@@ -138,6 +142,76 @@ check("a new session gets the first free name for its account and repository", f
     model.session_name("work", "/w/app", { { name = "work-app-1" }, { name = "work-app-2" } }),
     "work-app-3"
   )
+end)
+
+local function row_text(spans)
+  local out = {}
+  for _, span in ipairs(spans) do
+    out[#out + 1] = span.text
+  end
+  return table.concat(out)
+end
+
+local function tag_of(name, near)
+  return { text = "◆" .. name, style = { fg = "tone", bg = near and near.bg } }
+end
+
+check("a bundled session row gets its account chip in its padding", function()
+  local row = {
+    type = "text",
+    id = "s1",
+    class = "row session-row",
+    text = { { { text = "○ docs-pass          " }, { text = "9s" } } },
+  }
+  local tree = { type = "box", children = { row } }
+  model.tag_tree(tree, { s1 = "side" }, tag_of)
+  eq(row_text(row.text[1]), "○ docs-pass    ◆side 9s", "row")
+end)
+
+check("a status-cards row is found by the session id its spans carry", function()
+  local spans = {
+    { text = "▌", id = "s2", role = "card", style = { bg = "b" } },
+    { text = "docs-pass        ", id = "s2", role = "card", style = { bg = "b" } },
+    { text = "9s", id = "s2", role = "card", style = { bg = "b" } },
+  }
+  local header = { { text = "IDLE · 1 " }, { text = "──────────" } }
+  local tree = { type = "box", children = { { type = "text", text = { header, spans } } } }
+  model.tag_tree(tree, { s2 = "work" }, tag_of)
+  eq(row_text(spans), "▌docs-pass  ◆work 9s", "row")
+  eq(row_text(header), "IDLE · 1 ──────────", "header untouched")
+  for _, span in ipairs(spans) do
+    eq(span.id, "s2", "every span keeps the click target")
+    eq(span.style and span.style.bg, "b", "every span keeps the card background")
+  end
+end)
+
+check("a full row gives the end of its last long text to the chip", function()
+  local spans = { { text = "○ fix-login  " }, { text = "idle · hook (clau…" } }
+  local tree = { type = "text", id = "s1", class = "session-row", text = { spans } }
+  model.tag_tree(tree, { s1 = "side" }, tag_of)
+  eq(row_text(spans), "○ fix-login  idle · hook… ◆side", "row")
+end)
+
+check("a row too narrow for the chip is left as it was", function()
+  local spans = { { text = "○ " }, { text = "docs" }, { text = "9s" } }
+  local tree = { type = "text", id = "s1", class = "session-row", text = { spans } }
+  model.tag_tree(tree, { s1 = "side" }, tag_of)
+  eq(row_text(spans), "○ docs9s", "row")
+end)
+
+check("a window turns amber at 70% used and red at 90% used", function()
+  eq(looks.tone(31), "ok", "69% used")
+  eq(looks.tone(30), "warn", "70% used")
+  eq(looks.tone(11), "warn", "89% used")
+  eq(looks.tone(10), "bad", "90% used")
+  eq(looks.tone(nil), "muted", "unknown")
+end)
+
+check("a bar fills one cell per tenth left and keeps its width", function()
+  local spans = looks.bar(34, 10)
+  eq(spans[1].text, ("▰"):rep(3), "filled")
+  eq(spans[2].text, ("▱"):rep(7), "rest")
+  eq(looks.bar(nil, 10)[1].text, ("▱"):rep(10), "unknown is empty")
 end)
 
 print(("%d passed, %d failed"):format(passed, failures))

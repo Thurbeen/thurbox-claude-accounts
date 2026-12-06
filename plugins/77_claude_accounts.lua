@@ -1,9 +1,8 @@
 local model = require("thurbox-claude-accounts.lib.model")
+local render_look = require("thurbox-claude-accounts.lib.render")
 local modal = require("lib.modal")
 local textinput = require("lib.textinput")
-local theme = require("lib.theme")
 local ui = require("lib.ui")
-local widgets = require("lib.widgets")
 
 local NAME = "claudeaccounts"
 local LIST_KEY = "accounts"
@@ -27,6 +26,9 @@ local function items()
   local out = {}
   for _, account in ipairs(accounts()) do
     out[#out + 1] = { id = "acct:" .. account.name, account = account }
+  end
+  if held.accounts then
+    out[#out + 1] = { id = "acct:+" }
   end
   return out
 end
@@ -134,7 +136,7 @@ local function poll_job()
 end
 
 local function close()
-  state.open, state.mode, state.field, state.confirm = nil, nil, nil, nil
+  state.open, state.mode, state.field, state.confirm, state.picking = nil, nil, nil, nil, nil
 end
 
 local function new_session(account)
@@ -173,7 +175,7 @@ local function ask_move(account)
     account = account.name,
     task = model.task_of(session.id),
     fleet = session.id:match("^([^:]+):"),
-    text = ("Move %s from %s to %s? Its conversation is copied; the original is paused, not deleted."):format(
+    text = ("Move %s from %s to %s? The original is paused, not deleted."):format(
       session.name,
       from,
       account.name
@@ -230,9 +232,14 @@ local ACTIONS = {
     cursor():move(-1)
   end,
   ["claudeaccounts.new_session"] = function()
-    local account = selected_account()
-    if account then
-      new_session(account)
+    local item = cursor():item()
+    if item and not item.account then
+      state.mode, state.field = "add", textinput.new("")
+    elseif state.picking and item then
+      state.picking = nil
+      ask_move(item.account)
+    elseif item then
+      new_session(item.account)
     end
   end,
   ["claudeaccounts.new_on_preferred"] = function()
@@ -242,9 +249,18 @@ local ACTIONS = {
     end
   end,
   ["claudeaccounts.move"] = function()
-    local account = selected_account()
-    if account then
-      ask_move(account)
+    local session = selected_session()
+    if not session or not model.account_of(accounts(), session.agent) then
+      say("select a session that runs a Claude account first", "bad")
+      return
+    end
+    state.picking = true
+    local from = model.account_of(accounts(), session.agent)
+    for _, item in ipairs(items()) do
+      if item.account and item.account.name ~= from and item.account.logged ~= "no" then
+        cursor():select_by_id(item.id)
+        break
+      end
     end
   end,
   ["claudeaccounts.prefer"] = function()
@@ -266,11 +282,21 @@ local ACTIONS = {
     refresh()
     say("refreshing…")
   end,
-  ["claudeaccounts.close"] = close,
+  ["claudeaccounts.close"] = function()
+    if state.picking then
+      state.picking = nil
+    else
+      close()
+    end
+  end,
 }
 
 local KEYS = {
   j = "claudeaccounts.next",
+  l = "claudeaccounts.next",
+  right = "claudeaccounts.next",
+  h = "claudeaccounts.previous",
+  left = "claudeaccounts.previous",
   down = "claudeaccounts.next",
   k = "claudeaccounts.previous",
   up = "claudeaccounts.previous",
@@ -283,107 +309,6 @@ local KEYS = {
   esc = "claudeaccounts.close",
   q = "claudeaccounts.close",
 }
-
-local function meter(percent, width)
-  if not percent then
-    return ("?"):rep(1) .. (" "):rep(width - 1)
-  end
-  local filled = math.floor(percent * width / 100 + 0.5)
-  return ("█"):rep(filled) .. ("░"):rep(width - filled)
-end
-
-local function tone(percent)
-  if not percent then
-    return theme.muted
-  elseif percent < 15 then
-    return theme.bad
-  elseif percent < 40 then
-    return theme.warn
-  end
-  return theme.ok
-end
-
-local function account_row(counts, now)
-  return function(item, is_selected)
-    local a = item.account
-    local logged = a.logged == "yes" and "● logged in "
-      or a.logged == "no" and "○ logged out"
-      or "? unknown   "
-    local login_tone = a.logged == "yes" and theme.ok
-      or a.logged == "no" and theme.bad
-      or theme.muted
-    local five = a.session and (a.session .. "%") or "?"
-    local week = a.week and (a.week .. "%") or "?"
-    local reset = model.until_text(now, a.session_reset)
-    local sessions = counts[a.name] or 0
-    local muted = is_selected and nil or { fg = theme.muted }
-    return {
-      { text = a.preferred and " ★ " or "   ", style = { fg = theme.accent } },
-      { text = widgets.pad(widgets.truncate(a.name, 12), 12) .. " " },
-      { text = widgets.pad(widgets.truncate(a.plan or "-", 6), 6) .. " ", style = muted },
-      { text = logged .. "  ", style = { fg = login_tone } },
-      { text = "5h " },
-      { text = meter(a.session, 10), style = { fg = tone(a.session) } },
-      { text = " " .. widgets.pad(five, 4, "right") },
-      { text = " " .. widgets.pad(reset and ("↻" .. reset) or "", 8) .. " ", style = muted },
-      { text = "week " },
-      { text = meter(a.week, 6), style = { fg = tone(a.week) } },
-      { text = " " .. widgets.pad(week, 4, "right") .. "  " },
-      { text = ("%d session%s"):format(sessions, sessions == 1 and "" or "s"), style = muted },
-    }
-  end
-end
-
-local function session_line()
-  local session = selected_session()
-  if not session then
-    return { { text = " No session selected", style = { fg = theme.muted } } }
-  end
-  local account = model.account_of(accounts(), session.agent)
-  return {
-    { text = " Session ", style = { fg = theme.muted } },
-    { text = widgets.truncate(session.name, 40), style = { fg = theme.text } },
-    { text = " · on ", style = { fg = theme.muted } },
-    {
-      text = account or (session.agent .. " (not a Claude account)"),
-      style = { fg = account and theme.accent or theme.muted },
-    },
-  }
-end
-
-local function note_line()
-  local note = state.note
-  if state.job then
-    return { { text = " " .. state.job.label .. "…", style = { fg = theme.warn } } }
-  end
-  if held.error then
-    return { { text = " " .. held.error, style = { fg = theme.bad } } }
-  end
-  if not note then
-    return { { text = "" } }
-  end
-  local colour = note.level == "bad" and theme.bad or note.level == "ok" and theme.ok or theme.muted
-  return { { text = " " .. note.text, style = { fg = colour } } }
-end
-
-local function footer()
-  if state.confirm then
-    return modal.footer({ { "y/enter", "confirm" }, { "n/esc", "cancel" } }, "Confirm")
-  end
-  if state.mode == "add" then
-    return modal.footer({ { "enter", "add" }, { "esc", "cancel" } }, "Add")
-  end
-  return ui.footer({
-    actions = {
-      "claudeaccounts.new_session",
-      "claudeaccounts.move",
-      "claudeaccounts.prefer",
-      "claudeaccounts.add",
-      "claudeaccounts.remove",
-      "claudeaccounts.refresh",
-    },
-  })
-end
 
 local function ask_runs()
   local refreshing = state.refresh
@@ -407,7 +332,7 @@ local function start_waiting_session()
   end
 end
 
-local function render(_)
+local function render(ctx)
   local granted = (thurbox.granted or {}).run
   if granted then
     ask_runs()
@@ -433,51 +358,38 @@ local function render(_)
   end
   local list = items()
   local c = ui.cursor(NAME, list)
-  local counts = model.counts(accounts(), thurbox.sessions)
-  local height = math.max(#list, 1)
-  local body = ui.list({
-    items = list,
-    cursor = c,
-    width = COLS - 2,
-    height = height,
-    row = account_row(counts, thurbox.taken_at_ms),
-    empty = held.error and " The accounts could not be read." or " Reading accounts…",
-  })
-  body.len = height
-
-  local middle
-  if state.confirm then
-    middle = {
-      type = "text",
-      len = 1,
-      text = { { { text = " " .. state.confirm.text, style = { fg = theme.warn } } } },
-    }
-  elseif state.mode == "add" then
-    middle = textinput.node(
-      state.field or textinput.new(""),
-      { label = "New account name", focused = true }
-    )
-  else
-    middle = { type = "text", len = 1, text = { note_line() } }
+  local session = selected_session()
+  local sessions_by = {}
+  for _, each in ipairs(thurbox.sessions or {}) do
+    local name = model.account_of(accounts(), each.agent)
+    if name then
+      sessions_by[name] = sessions_by[name] or {}
+      table.insert(sessions_by[name], each.name)
+    end
   end
-
-  local children = {
-    { type = "text", len = 1, text = { session_line() } },
-    {
-      type = "text",
-      len = 1,
-      text = { { { text = " " .. ("─"):rep(COLS - 4), style = { fg = theme.muted } } } },
-    },
-    body,
-    { type = "text", len = 1, text = "" },
-    middle,
-    footer(),
+  local low = 0
+  for _, account in ipairs(accounts()) do
+    if (account.session and account.session <= 30) or (account.week and account.week <= 30) then
+      low = low + 1
+    end
+  end
+  local view = {
+    accounts = accounts(),
+    selected = c.index,
+    session = session,
+    session_account = session and model.account_of(accounts(), session.agent),
+    sessions_by = sessions_by,
+    now = thurbox.taken_at_ms,
+    picking = state.picking,
+    confirm = state.confirm,
+    mode = state.mode,
+    field_value = state.field and state.field.value,
+    job = state.job,
+    error = held.error,
+    note = state.note,
+    summary = ("%d accounts%s"):format(#accounts(), low > 0 and (" · " .. low .. " low") or ""),
   }
-  local rows = 2
-  for _, child in ipairs(children) do
-    rows = rows + (child.len or 1)
-  end
-  return modal.frame("Claude accounts", { cols = COLS, rows = rows, children = children })
+  return render_look.pane(view, ctx)
 end
 
 local function on_mode_key(key)
@@ -513,6 +425,10 @@ return {
   order = 77,
   focusable = false,
   requires_api = 6,
+  decorates = "sessions",
+  decorate = function(tree)
+    return render_look.tag_rows(tree, held.accounts)
+  end,
   capabilities = { "run", "sessions" },
   events = { "command.failed" },
   ui_state = function()
@@ -592,6 +508,9 @@ return {
     end
     if state.confirm or state.mode then
       return on_mode_key(key)
+    elseif state.picking and key.key == "enter" then
+      ACTIONS["claudeaccounts.new_session"]()
+      return true
     end
     local action = not (key.ctrl or key.alt or key.cmd)
       and (KEYS[key.char or key.key] or KEYS[key.key])
@@ -607,6 +526,10 @@ return {
     local name = (hit.id or ""):match("^acct:(.+)$")
     if name and not state.mode and not state.confirm then
       cursor():select_by_id(hit.id)
+      if name == "+" then
+        state.mode, state.field = "add", textinput.new("")
+        return true
+      end
       if hit.clicks == 2 then
         ACTIONS["claudeaccounts.new_session"]()
       end

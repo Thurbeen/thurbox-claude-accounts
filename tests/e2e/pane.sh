@@ -99,57 +99,68 @@ if [ "$WITH_MOD" != 1 ]; then
   exit 0
 fi
 
-log "Alt+A opens the accounts, each with its login, plan, quota and sessions"
+log "Alt+A opens the picker: one line per account with its plan, both quota bars and sessions"
 send M-a
-wait_for 'Claude accounts' "Alt+A did not open the pane"
-wait_for 'default +max +● logged in' "no default row with its plan and login" 150
-wait_for 'work +pro +● logged in' "no work row"
-wait_for 'team +- +○ logged out' "no logged-out team row"
-wait_for 'Session fix-login · on default' "the header does not name the session's account"
-wait_for '34%' "the default account's 5h quota is not drawn"
-wait_for '1 session ' "the default account does not count its session"
+wait_for 'Claude accounts 3 accounts' "Alt+A did not open the pane with its summary"
+wait_for '★ default +max +5h ▰+▱* +34% +wk ▰+▱* +59% +1 session' "no default row with plan, bars and sessions" 150
+wait_for 'work +pro +5h ▰+▱* +82% +wk ▰+▱* +91%' "no work row"
+wait_for 'team +○ logged out · enter to log in' "the logged-out team row does not say how to log in"
+wait_for '\+ add account…' "no add row"
+wait_for '▸ fix-login runs on default' "the header does not name the session's account"
+wait_for 'fix-login .*◆default' "the session row carries no account chip"
 never 'mock@example.invalid' "an email is on screen"
 shot 03-accounts
 
 log "the mouse: a click selects a row, the wheel moves the selection"
-click 'team +-'
+click 'team +○'
 sleep 0.4
 send p
 wait_for '★ team' "a click on team did not select it" 100
-wheel 'team +-' 65
+wheel 'team +○' 65
 sleep 0.4
 send p
 wait_for '★ work' "the wheel did not move the selection to work" 100
 
-log "m moves fix-login to work after a confirmation"
+log "m picks a target, then asks to confirm the move"
 send m
-wait_for 'Move fix-login from default to work\?' "m did not ask to confirm the move"
-shot 04-confirm
+wait_for 'Move fix-login from default to…' "m did not open the target picker"
+shot 04-pick
+send Enter
+wait_for 'Move fix-login from default to work\?' "enter on the target did not ask to confirm the move"
+never 'Move fix-login from default to work\?.*…' "the confirmation is cut off"
+shot 05-confirm
 send y
 wait_for 'moving fix-login to work' "the move did not start" 50
 wait_for 'moved: fix-login now runs on work as fix-login-work' "the move did not finish" 600
 [ "$(task_field fix-login-work status.conversation)" = "$CONV" ] || die "fix-login-work did not resume $CONV"
-wait_for 'fix-login \(moved\)' "the original is not shown as moved" 150
-wait_for 'Session fix-login · on work' "the moved session is not selected" 150
-shot 05-moved
+for _ in $(seq 50); do
+  "$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' && break
+  sleep 0.2
+done
+"$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
+wait_for '▸ fix-login runs on work' "the moved session is not selected" 150
+wait_for 'fix-login .*◆work' "the moved session's row does not carry its new account" 150
+shot 06-moved
 
-log "a adds an account"
+log "a adds an account, and the add row says how to log in"
 send a
-wait_for 'New account name' "a did not ask for a name"
+wait_for 'name ▏ +then log in from its first session' "a did not open the name field"
 send -l "review"
+wait_for 'name review▏' "the name field does not echo what is typed"
+shot 07-add
 send Enter
 wait_for 'added review' "the account was not added" 100
-wait_for 'review +- +○ logged out' "no review row" 150
-shot 06-added
+wait_for 'review +○ logged out' "no review row" 150
 
 log "a double-click starts a session on that account"
 click 'work +pro' 2
 wait_for 'work +pro .*2 sessions' "a double-click on work did not start a session on it" 300
 
-log "esc closes the pane"
+log "esc closes the pane, and the paused original shows in the session list"
 send Escape
 sleep 0.5
 never 'Claude accounts' "esc did not close the pane"
+wait_for 'fix-log.*◆default +paused' "the original is not shown paused on its old account" 150
 
 log "the palette opens it"
 send C-p

@@ -183,4 +183,74 @@ function M.session_name(account, repo, sessions)
   return ("%s-%s-%d"):format(account, base, n)
 end
 
+local function line_session(node, spans)
+  if node.id and (node.class or ""):find("session-row", 1, true) then
+    return node.id
+  end
+  local id = spans[1] and spans[1].id
+  if not id then
+    return nil
+  end
+  for _, span in ipairs(spans) do
+    if span.id ~= id then
+      return nil
+    end
+  end
+  return id
+end
+
+local function width(text)
+  return utf8.len(text) or #text
+end
+
+local function chip_into(spans, chip)
+  local need = width(chip.text) + 1
+  local function place(index, kept, before, after)
+    local span = spans[index]
+    local function like(text, style)
+      return { text = text, style = style or span.style, id = span.id, role = span.role }
+    end
+    spans[index] = like(kept)
+    table.insert(spans, index + 1, like(before))
+    table.insert(spans, index + 2, like(chip.text, chip.style))
+    table.insert(spans, index + 3, like(after))
+  end
+  for index = #spans, 1, -1 do
+    local text = spans[index].text or ""
+    local pad = text:match("( +)$")
+    if pad and #pad > need then
+      place(index, text:sub(1, #text - need), "", " ")
+      return
+    end
+  end
+  for index = #spans, 1, -1 do
+    local text = spans[index].text or ""
+    local keep = width(text) - need - 1
+    if keep >= 3 then
+      place(index, text:sub(1, utf8.offset(text, keep + 1) - 1) .. "…", " ", "")
+      return
+    end
+  end
+end
+
+function M.tag_tree(node, accounts_by_session, tag_of)
+  if type(node) ~= "table" then
+    return node
+  end
+  if node.type == "text" then
+    for _, spans in ipairs(node.text or {}) do
+      local id = type(spans) == "table" and line_session(node, spans)
+      local name = id and accounts_by_session[id]
+      if name then
+        local near = spans[1] and spans[1].style
+        chip_into(spans, tag_of(name, near))
+      end
+    end
+  end
+  for _, child in ipairs(node.children or {}) do
+    M.tag_tree(child, accounts_by_session, tag_of)
+  end
+  return node
+end
+
 return M
