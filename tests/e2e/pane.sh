@@ -104,7 +104,7 @@ send M-a
 wait_for 'Claude accounts 3 accounts' "Alt+A did not open the pane with its summary"
 wait_for '★ default +max +5h ▰+▱* +34% +wk ▰+▱* +59% +1 session' "no default row with plan, bars and sessions" 150
 wait_for 'work +pro +5h ▰+▱* +82% +wk ▰+▱* +91%' "no work row"
-wait_for 'team +○ logged out · enter to log in' "the logged-out team row does not say how to log in"
+wait_for 'team +○ logged out · enter: how to log in' "the logged-out team row does not say how to log in"
 wait_for '\+ add account…' "no add row"
 wait_for '▸ fix-login runs on default' "the header does not name the session's account"
 wait_for 'fix-login .*◆default' "the session row carries no account chip"
@@ -120,6 +120,16 @@ wheel 'team +○' 65
 sleep 0.4
 send p
 wait_for '★ work' "the wheel did not move the selection to work" 100
+
+log "enter on a logged-out account shows how to log in, and starts no session Fleet would hold"
+click 'team +○'
+sleep 0.4
+send Enter
+wait_for 'team is logged out: log in from a terminal, then press r' "enter on team did not say how to log in" 100
+wait_for "CLAUDE_CONFIG_DIR=$HOME/.claude-team claude auth login" "the login command is not shown" 50
+sleep 1
+"$FLEET" list tasks --json | grep -q '"claude-team"' && die "enter on a logged-out account started a session"
+shot 04-login
 
 log "m picks a target, then asks to confirm the move"
 send m
@@ -144,7 +154,7 @@ shot 06-moved
 
 log "a adds an account, and the add row says how to log in"
 send a
-wait_for 'name ▏ +then log in from its first session' "a did not open the name field"
+wait_for 'name ▏ +then enter on it shows how to log in' "a did not open the name field"
 send -l "review"
 wait_for 'name review▏' "the name field does not echo what is typed"
 shot 07-add

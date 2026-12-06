@@ -80,14 +80,16 @@ case.
 | `r` | | read the accounts again |
 | `esc` / `q` | click outside | close |
 
-A new account is logged out. Press `enter` on it to start a session, then
-log in inside that session (`/login`). The account's row shows its quota on
-the next refresh.
+A new account is logged out, and Fleet holds every session of a logged-out
+account until its login check passes. So `enter` on a logged-out account
+starts nothing: it shows the command that logs it in, for example
+`CLAUDE_CONFIG_DIR=~/.claude-work claude auth login`. Run it in a terminal,
+then press `r`. The account's row shows its quota, and its sessions start.
 
 The pane never shows an email address. It shows one line per account: a ★ on
 the preferred one, the plan, and the 5-hour and weekly quota left as bars. A
 bar turns amber at 70% used and red at 90% used. The line ends with how many
-sessions run on the account. A logged-out account says so, and how to log in.
+sessions run on the account. A logged-out account says so, and `enter` on it shows how to log in.
 The title counts the accounts and how many are low.
 
 Every session row in the session list carries a `◆<account>` chip, coloured

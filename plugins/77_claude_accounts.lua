@@ -52,19 +52,23 @@ local function selected_session()
   return nil
 end
 
-local function say(text, level)
-  state.note = { text = text, level = level or "info" }
+local function say(text, level, command_line)
+  state.note = { text = text, level = level or "info", command = command_line }
+end
+
+local function login_command(account)
+  if account.name == "default" then
+    return "claude auth login"
+  end
+  return "CLAUDE_CONFIG_DIR=" .. account.dir .. " claude auth login"
 end
 
 local DONE = {
   added = function(f)
     if f[2] == "restart-needed" then
-      return ("added %s: restart fleet up so it loads claude-%s, then press enter on it"):format(
-        f[1],
-        f[1]
-      )
+      return ("added %s: restart fleet up so it loads claude-%s, then log it in"):format(f[1], f[1])
     end
-    return ("added %s: press enter on it to start a session and log in"):format(f[1])
+    return ("added %s: enter on it shows how to log in"):format(f[1])
   end,
   preferred = function(f)
     return f[1] .. " is preferred for new sessions"
@@ -146,6 +150,14 @@ local function close()
 end
 
 local function new_session(account)
+  if account.logged == "no" then
+    say(
+      account.name .. " is logged out: log in from a terminal, then press r",
+      "bad",
+      login_command(account)
+    )
+    return
+  end
   local session = selected_session()
   local repo = model.repo_path(session, thurbox.repos)
   if not repo then

@@ -106,7 +106,7 @@ local function add_spans(view, label)
     return {
       { text = "   name ", style = { fg = theme.accent, bold = true } },
       { text = (view.field_value or "") .. "▏", style = { fg = theme.text } },
-      { text = "  then log in from its first session", style = { fg = theme.muted } },
+      { text = "  then enter on it shows how to log in", style = { fg = theme.muted } },
     }
   end
   local lit = view.selected == #view.accounts + 1 or hover.id("acct:+")
@@ -118,7 +118,11 @@ local function target_ok(view, account)
 end
 
 function M.pane(view, ctx)
-  local cols = math.min(88, math.max(60, ctx.width - 4))
+  local wanted = 88
+  if view.note and view.note.command then
+    wanted = math.max(wanted, widgets.len(view.note.command) + 8)
+  end
+  local cols = math.min(wanted, math.max(60, ctx.width - 4))
   local children = { line(header(view, cols)), line({}) }
   for index, account in ipairs(view.accounts) do
     local ok = target_ok(view, account)
@@ -132,7 +136,7 @@ function M.pane(view, ctx)
     }
     if account.logged == "no" then
       spans[#spans + 1] = { text = "○ logged out", style = { fg = theme.bad } }
-      spans[#spans + 1] = { text = " · enter to log in", style = { fg = theme.muted } }
+      spans[#spans + 1] = { text = " · enter: how to log in", style = { fg = theme.muted } }
     else
       spans[#spans + 1] = { text = "5h ", style = { fg = theme.muted } }
       for _, s in ipairs(looks.bar(account.session, 10)) do
@@ -167,6 +171,10 @@ function M.pane(view, ctx)
     line(add_spans(view, "+ add account…"), { id = "acct:+", role = "row" })
   children[#children + 1] = line({})
   children[#children + 1] = line(strip(view))
+  if view.note and view.note.command and not (view.confirm or view.job or view.error) then
+    children[#children + 1] =
+      line({ { text = "   " .. view.note.command, style = { fg = theme.accent, bold = true } } })
+  end
   children[#children + 1] = line(hint_line(view))
   return frame(view, cols, children)
 end
