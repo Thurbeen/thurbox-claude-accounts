@@ -3,3 +3,7 @@ description = "Several Claude Code accounts: login and quota per account, a sess
 version = "v0.1.0"
 requires_thurbox = ">=3.38.0"
 pane = { source = "plugins/77_claude_accounts.lua", path = "mods/77_claude_accounts.lua" }
+
+[gallery]
+media = "media/after-accounts.png"
+media_alt = "The Claude accounts pane: login, plan, 5-hour and weekly quota, and sessions per account"
