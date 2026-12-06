@@ -56,10 +56,16 @@ Fleet's bundled `claude` profile with these changes:
 The first line of each profile marks it as written by this mod. The helper
 never changes or removes a profile without that mark.
 
+The default account gets two Fleet Logins on `~/.claude`: `claude.local`
+and `claude-default.local`. Each runs its own login check.
+
 A new account directory gets symbolic links to these items of `~/.claude`,
 when they exist: `settings.json`, `CLAUDE.md`, `skills`, `commands`, `agents`,
 `plugins` and `keybindings.json`. The login, `.claude.json`, the history and
-the projects stay per account.
+the projects stay per account. **A shared `settings.json` is shared whole**:
+when it sets `apiKeyHelper` or an API key in `env`, every account uses that
+one credential. Replace the link with a file of the account's own in that
+case.
 
 ## Use
 
@@ -70,7 +76,7 @@ the projects stay per account.
 | `m` | | move the selected session to the account (asks first) |
 | `p` | | prefer the account; **new session on the preferred account** in the palette uses it |
 | `a` | | add an account by name |
-| `x` | | remove the account's Fleet profile (asks first); its directory stays |
+| `x` | | remove the account's Fleet profile (asks first); its directory stays. Refused while a Task runs on the account |
 | `r` | | read the accounts again |
 | `esc` / `q` | click outside | close |
 
@@ -92,18 +98,28 @@ original until the moved session is confirmed:
 2. Copy `projects/<project>/<conversation>.jsonl`, and the conversation's
    directory beside it, from the old account to the new one. Nothing is
    moved or deleted. A different file already at the target stops the move.
-3. Create a Task `<task>-<account>` on the account's harness. It uses the
-   original's directories as `file://` workspaces and has
+3. Create a Task `<task>-<account>` on the account's harness. It keeps the
+   original's spec (model, environment, keep-alive, idle pause) except the
+   brief. It uses the original's directories as `file://` workspaces and has
    `CLAUDE_ACCOUNTS_RESUME=<conversation>` in its environment.
 4. Wait until Fleet reports that Task on the same conversation, with an
    agent state.
-5. Only then label the original
+5. Check that the original's transcript did not change since the copy.
+6. Only then label the original
    `claude-accounts.thurbox.dev/moved-to=<new task>`, rename it
    `<name> (moved)` and pause it.
 
-When step 4 times out (180 s), the helper deletes the new Task and leaves
-the original as it was. Fleet never removes a `file://` directory, so no
-files go with the new Task. The copied transcript stays in the target account.
+What happens when a step fails:
+
+| Failure | Result |
+| --- | --- |
+| The new Task never reports the conversation (180 s) | The helper deletes the Task it created and leaves the original as it was. Fleet never removes a `file://` directory. The copied transcript stays in the target account. |
+| The new Task reported the conversation but no agent state yet | Both stay. Run the move again to finish it. |
+| The original's transcript changed during the move | Both stay, and the original is not labelled or paused. Delete the new Task and move again, or keep both. |
+| The original cannot be paused | The error says so. Pause it before you type in the moved session. Running the move again finishes it. |
+
+A rerun finds the move's Task by its `claude-accounts.thurbox.dev/moved-from`
+label, copies nothing again, and continues from step 4.
 
 ### Limits of a move
 

@@ -3,11 +3,13 @@ import concurrent.futures
 import filecmp
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
 import sys
 import time
+import tomllib
 
 MARK = "# thurbox-claude-accounts"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
@@ -17,7 +19,8 @@ RESUME = "CLAUDE_ACCOUNTS_RESUME"
 MOVED_FROM = "claude-accounts.thurbox.dev/moved-from"
 MOVED_TO = "claude-accounts.thurbox.dev/moved-to"
 NAME_LABEL = "thurbox.dev/name"
-CONFIRMED_STATES = {"idle", "working", "blocked"}
+CONFIRMED_STATES = {"idle", "working", "attention"}
+QUIET_SESSION_STATES = {"Paused", "Lost", "Gone"}
 
 FLEET_CLAUDE_HOOKS = '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"fleet signal prompt 2>/dev/null || true"}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"fleet signal working 2>/dev/null || true"}]}],"Notification":[{"matcher":"permission_prompt","hooks":[{"type":"command","command":"fleet signal blocked 2>/dev/null || true"}]}],"Stop":[{"hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}],"StopFailure":[{"matcher":"authentication_failed|oauth_org_not_allowed|account_on_hold|billing_error|cloud_credential_error","hooks":[{"type":"command","command":"fleet signal blocked 2>/dev/null || true"}]},{"matcher":"rate_limit|invalid_request|model_not_found|server_error|max_output_tokens|unknown","hooks":[{"type":"command","command":"fleet signal idle 2>/dev/null || true"}]}]}}'
 
@@ -126,18 +129,24 @@ def profile_text(name):
             "[login.probe]",
             f"args = [{', '.join(toml_str(a) for a in probe)}]",
             "",
+            "[telemetry]",
+            'env = { CLAUDE_CODE_ENABLE_TELEMETRY = "1", OTEL_METRICS_EXPORTER = "otlp", OTEL_LOGS_EXPORTER = "otlp", OTEL_EXPORTER_OTLP_ENDPOINT = "{endpoint}", OTEL_EXPORTER_OTLP_PROTOCOL = "{protocol}", OTEL_EXPORTER_OTLP_HEADERS = "{headers}", OTEL_SERVICE_NAME = "claude", OTEL_RESOURCE_ATTRIBUTES = "{resource}" }',
+            "",
         ]
     )
+
+
+def marked_text(first):
+    match = re.match(re.escape(MARK) + r" account=(\S+) dir=(.+)$", first.rstrip("\n"))
+    return match.group(1) if match else None
 
 
 def marked(path):
     try:
         with open(path) as f:
-            first = f.readline()
+            return marked_text(f.readline())
     except OSError:
         return None
-    match = re.match(re.escape(MARK) + r" account=(\S+) dir=(.+)$", first.rstrip("\n"))
-    return match.group(1) if match else None
 
 
 def write_profile(name):
@@ -145,9 +154,16 @@ def write_profile(name):
     path = profile_path(name)
     if os.path.exists(path) and marked(path) != name:
         raise Refused(f"{path} exists and was not written by thurbox-claude-accounts")
+    text = profile_text(name)
+    try:
+        parsed = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as why:
+        raise Refused(f"the profile for {name} would not be valid TOML ({why}): nothing written")
+    if marked_text(text.splitlines()[0]) != name or parsed.get("name") != harness_of(name):
+        raise Refused(f"the path {account_dir(name)!r} cannot be written into a profile: nothing written")
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        f.write(profile_text(name))
+        f.write(text)
     os.replace(tmp, path)
 
 
@@ -268,6 +284,11 @@ def checked_name(name, allow_default=False):
 
 def cmd_add(args):
     name = checked_name(args[0] if args else "")
+    for each in (name, "default"):
+        try:
+            tomllib.loads(profile_text(each))
+        except tomllib.TOMLDecodeError as why:
+            raise Refused(f"the path {account_dir(each)!r} cannot be written into a profile ({why})")
     path = account_dir(name)
     os.makedirs(path, mode=0o700, exist_ok=True)
     os.chmod(path, 0o700)
@@ -302,6 +323,14 @@ def cmd_remove(args):
     path = profile_path(name)
     if marked(path) != name:
         raise Refused(f"{path} was not written by thurbox-claude-accounts")
+    users = [
+        (t.get("metadata") or {}).get("name", "?")
+        for t in json.loads(fleet("list", "tasks", "--json").stdout or "[]")
+        if (t.get("spec") or {}).get("harness") == harness_of(name)
+        or ((t.get("status") or {}).get("execution") or {}).get("harness") == harness_of(name)
+    ]
+    if users:
+        raise Refused(f"{name} still runs {', '.join(users)}: delete or move them first")
     os.remove(path)
     print(f"ok\tremoved\t{name}\t{account_dir(name)}")
 
@@ -360,21 +389,47 @@ def copy_transcript(source_dir, target_dir, conversation):
         )
 
 
-def wait_confirmed(name, conversation):
-    deadline = time.monotonic() + float(os.environ.get("CLAUDE_ACCOUNTS_MOVE_TIMEOUT", "180"))
+def fingerprint(path):
+    info = os.stat(path)
+    return (info.st_size, info.st_mtime_ns)
+
+
+def deadline():
+    return time.monotonic() + float(os.environ.get("CLAUDE_ACCOUNTS_MOVE_TIMEOUT", "180"))
+
+
+def wait_confirmed(name, conversation, until):
     poll = float(os.environ.get("CLAUDE_ACCOUNTS_POLL", "2"))
-    while time.monotonic() < deadline:
+    while True:
         status = (get_task(name) or {}).get("status") or {}
         if status.get("conversation") == conversation and status.get("agentState") in CONFIRMED_STATES:
-            return True
+            return "confirmed"
+        if status.get("conversation") == conversation:
+            seen = "reported"
+        else:
+            seen = None
+        if time.monotonic() >= until:
+            return seen
         time.sleep(poll)
-    return False
+
+
+def moved_spec(spec, target, conversation, dirs):
+    keep = {k: v for k, v in spec.items() if k not in {"brief", "amendments", "outputs", "subscriptions", "forge", "workspace", "dispatch", "harness", "host"} and v is not None}
+    keep["env"] = dict(spec.get("env") or {}, **{RESUME: conversation})
+    keep.update(
+        harness=harness_of(target),
+        host="local",
+        workspace=[pathlib.Path(d).as_uri() for d in dirs],
+        dispatch=True,
+    )
+    return keep
 
 
 def cmd_move(args):
     if len(args) != 2:
         raise Refused("usage: move <task> <account>")
     task_name, target = args
+    until = deadline()
     if target not in accounts():
         raise Refused(f"no account {target!r}")
     task = get_task(task_name)
@@ -393,42 +448,52 @@ def cmd_move(args):
     workspace = status.get("workspace") or {}
     if workspace.get("host", "local") != "local" or spec.get("host", "local") != "local":
         raise Refused(f"{task_name} runs on another place: only local sessions move")
-    paused = status.get("sessionState") in ("Paused", "Stopped")
-    if not paused and status.get("agentState") != "idle":
-        raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
-    if labels.get(MOVED_TO):
-        raise Refused(f"{task_name} was already moved to {labels[MOVED_TO]}")
-
-    copy_transcript(account_dir(source), account_dir(target), conversation)
-    write_profile("default")
+    quiet = status.get("sessionState") in QUIET_SESSION_STATES
     new_name = f"{task_name}-{target}"
+    if labels.get(MOVED_TO) and (labels[MOVED_TO] != new_name or quiet):
+        raise Refused(f"{task_name} was already moved to {labels[MOVED_TO]}")
     existing = get_task(new_name)
     if existing and ((existing.get("metadata") or {}).get("labels") or {}).get(MOVED_FROM) != task_name:
         raise Refused(f"a Task named {new_name} exists and is not this move's")
+    slug = find_transcript(account_dir(source), conversation)
+    if not slug:
+        raise Refused(f"no transcript {conversation}.jsonl under {account_dir(source)}/projects")
+    source_file = os.path.join(account_dir(source), "projects", slug, conversation + ".jsonl")
+    created = False
     if not existing:
-        display = labels.get(NAME_LABEL, task_name)
+        if not quiet and status.get("agentState") != "idle":
+            raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
+        copy_transcript(account_dir(source), account_dir(target), conversation)
+        write_profile("default")
         manifest = {
             "apiVersion": "fleet/v1alpha1",
             "kind": "Task",
-            "metadata": {"name": new_name, "labels": {NAME_LABEL: display, MOVED_FROM: task_name}},
-            "spec": {
-                "harness": harness_of(target),
-                "host": "local",
-                "workspace": ["file://" + d for d in workspace.get("dirs") or []],
-                "env": {RESUME: conversation},
-                "dispatch": True,
-            },
+            "metadata": {"name": new_name, "labels": {NAME_LABEL: labels.get(NAME_LABEL, task_name), MOVED_FROM: task_name}},
+            "spec": moved_spec(spec, target, conversation, workspace.get("dirs") or []),
         }
         fleet("apply", "--create-only", "-f", "-", stdin=json.dumps(manifest))
-    if not wait_confirmed(new_name, conversation):
-        fleet("delete", "task", new_name, check=False)
+        created = True
+    copied = fingerprint(source_file)
+    seen = wait_confirmed(new_name, conversation, until)
+    if seen != "confirmed":
+        if created and seen is None:
+            fleet("delete", "task", new_name, check=False)
+            raise Refused(f"{new_name} did not resume {conversation}: removed it, {task_name} is unchanged")
+        raise Refused(f"{new_name} is not confirmed yet: {task_name} is unchanged; run the move again to finish it")
+    if created and fingerprint(source_file) != copied:
         raise Refused(
-            f"{new_name} did not resume {conversation}: removed it, {task_name} is unchanged"
+            f"{task_name}'s conversation changed during the move: {task_name} and {new_name} both stay; "
+            f"delete {new_name} and move again, or keep both"
         )
     display = labels.get(NAME_LABEL, task_name)
     fleet("label", "task", task_name, f"{MOVED_TO}={new_name}", f"{NAME_LABEL}={display} (moved)")
-    if not paused:
-        fleet("pause", task_name, check=False)
+    if not quiet:
+        paused = fleet("pause", task_name, check=False)
+        if paused.returncode != 0:
+            raise Refused(
+                f"{new_name} runs on {target}, but {task_name} could not be paused and is still running: "
+                f"pause it before you type in {new_name} ({paused.stderr.strip()})"
+            )
     print(f"ok\tmoved\t{task_name}\t{new_name}\t{target}")
 
 

@@ -25,12 +25,18 @@ def save(task):
 
 
 verb = args[0]
-if verb == "get":
+if verb == "list":
+    print(json.dumps([json.load(open(os.path.join(tasks, f))) for f in sorted(os.listdir(tasks))]))
+elif verb == "get":
     task = load(args[2])
     if os.environ.get("FAKE_FLEET_RESUMES") == "1" and task["spec"].get("env", {}).get("CLAUDE_ACCOUNTS_RESUME"):
         task.setdefault("status", {}).update(
             conversation=task["spec"]["env"]["CLAUDE_ACCOUNTS_RESUME"], agentState="idle", sessionState="Running"
         )
+    touch = os.environ.get("FAKE_FLEET_TOUCH")
+    if touch and task["metadata"]["labels"].get("claude-accounts.thurbox.dev/moved-from"):
+        with open(touch, "a") as f:
+            f.write('{"type":"user","late":true}\n')
     print(json.dumps(task))
 elif verb == "apply":
     task = json.load(sys.stdin)
@@ -40,6 +46,9 @@ elif verb == "apply":
     task.setdefault("status", {})
     save(task)
 elif verb == "pause":
+    if os.environ.get("FAKE_FLEET_PAUSE_FAILS") == "1":
+        print("error: lease held", file=sys.stderr)
+        sys.exit(1)
     task = load(args[1])
     task["status"]["sessionState"] = "Paused"
     save(task)

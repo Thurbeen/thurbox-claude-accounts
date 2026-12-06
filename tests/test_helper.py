@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import shutil
 import stat
 import subprocess
@@ -120,6 +121,16 @@ class AddAccount(Sandbox):
         self.assertEqual(accounts["work"][3], "claude-work")
         self.assertEqual(accounts["work"][5], "no")
 
+    def test_a_home_toml_cannot_hold_is_refused_before_any_profile_is_written(self):
+        self.env["HOME"] = self.home = os.path.join(self.root, "h\x7fome")
+        os.makedirs(os.path.join(self.home, ".claude"))
+        self.run_helper("add", "work", ok=False)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-work.toml")))
+
+    def test_profiles_keep_fleets_telemetry(self):
+        self.run_helper("add", "work")
+        self.assertEqual(self.profile("work")["telemetry"]["env"]["OTEL_SERVICE_NAME"], "claude")
+
     def test_add_refuses_bad_names_and_is_idempotent(self):
         for name in ["default", "Work", "a/b", "", "-x"]:
             self.run_helper("add", name, ok=False)
@@ -140,6 +151,15 @@ class PreferAndRemove(Sandbox):
         accounts = {row[1]: row for row in rows(self.run_helper("list"))}
         self.assertEqual(set(accounts), {"default"})
         self.assertEqual(accounts["default"][4], "1")
+
+    def test_remove_refuses_while_a_session_runs_on_the_account(self):
+        self.run_helper("add", "work")
+        os.makedirs(os.path.join(self.fleet_dir, "tasks"))
+        with open(os.path.join(self.fleet_dir, "tasks", "live.json"), "w") as f:
+            json.dump({"metadata": {"name": "live"}, "spec": {"harness": "claude-work"}, "status": {}}, f)
+        out = self.run_helper("remove", "work", ok=False)
+        self.assertIn("live", out)
+        self.assertTrue(os.path.exists(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-work.toml")))
 
     def test_remove_refuses_a_profile_it_did_not_write(self):
         path = os.path.join(self.home, ".config", "fleet", "harnesses")
@@ -239,6 +259,53 @@ class Move(Sandbox):
         self.run_helper("move", "fresh", "work", ok=False)
         self.run_helper("move", "orig", "nobody", ok=False)
         self.assertEqual(sorted(os.listdir(os.path.join(self.fleet_dir, "tasks"))), ["busy.json", "fresh.json", "orig.json"])
+
+    def test_the_moved_task_keeps_the_original_spec_and_encodes_its_dirs(self):
+        odd = os.path.join(self.root, "ws #1%")
+        os.makedirs(odd)
+        orig = self.load("orig")
+        orig["spec"].update(model="opus", env={"A": "1"}, keepAlive=True, pauseAfterMs=5, brief=None)
+        orig["status"]["workspace"]["dirs"] = [odd]
+        json.dump(orig, open(os.path.join(self.fleet_dir, "tasks", "orig.json"), "w"))
+        os.makedirs(os.path.join(self.dir_of("default"), "projects", "-odd"))
+        shutil.move(os.path.join(self.slug, "c1.jsonl"), os.path.join(self.dir_of("default"), "projects", "-odd", "c1.jsonl"))
+        self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+        spec = self.load("orig-work")["spec"]
+        self.assertEqual(spec["model"], "opus")
+        self.assertEqual(spec["env"], {"A": "1", "CLAUDE_ACCOUNTS_RESUME": "c1"})
+        self.assertEqual((spec["keepAlive"], spec["pauseAfterMs"]), (True, 5))
+        self.assertEqual(spec["workspace"], [pathlib.Path(odd).as_uri()])
+        self.assertNotIn("brief", spec)
+
+    def test_a_rerun_finishes_a_confirmed_move_without_copying_again(self):
+        self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1", "FAKE_FLEET_PAUSE_FAILS": "1"}, ok=False)
+        with open(os.path.join(self.dir_of("work"), "projects", "-ws", "c1.jsonl"), "a") as f:
+            f.write('{"type":"user","moved":true}\n')
+        out = self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+        self.assertIn("ok\tmoved", out)
+        self.assertEqual(self.load("orig")["status"]["sessionState"], "Paused")
+
+    def test_a_failed_pause_is_an_error_naming_the_live_original(self):
+        out = self.run_helper("move", "orig", "work", ok=False, extra={"FAKE_FLEET_RESUMES": "1", "FAKE_FLEET_PAUSE_FAILS": "1"})
+        self.assertIn("still running", out)
+
+    def test_a_timeout_never_deletes_a_task_this_run_did_not_create(self):
+        self.task("orig-work", harness="claude-work", conversation=None, agent=None)
+        moved = self.load("orig-work")
+        moved["metadata"]["labels"]["claude-accounts.thurbox.dev/moved-from"] = "orig"
+        json.dump(moved, open(os.path.join(self.fleet_dir, "tasks", "orig-work.json"), "w"))
+        self.run_helper("move", "orig", "work", ok=False, extra={"CLAUDE_ACCOUNTS_MOVE_TIMEOUT": "0.3"})
+        self.assertIsNotNone(self.load("orig-work"))
+
+    def test_the_original_writing_during_the_move_stops_it_before_the_original_is_retired(self):
+        out = self.run_helper(
+            "move", "orig", "work", ok=False,
+            extra={"FAKE_FLEET_RESUMES": "1", "FAKE_FLEET_TOUCH": os.path.join(self.slug, "c1.jsonl")},
+        )
+        self.assertIn("changed during the move", out)
+        orig = self.load("orig")
+        self.assertEqual(orig["status"]["sessionState"], "Running")
+        self.assertNotIn("claude-accounts.thurbox.dev/moved-to", orig["metadata"]["labels"])
 
     def test_a_paused_session_can_move(self):
         orig = self.load("orig")

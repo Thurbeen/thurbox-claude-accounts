@@ -8,7 +8,8 @@ local widgets = require("lib.widgets")
 local NAME = "claudeaccounts"
 local LIST_KEY = "accounts"
 local LIST_TTL = 60
-local MOVE_TIMEOUT = 300
+local MOVE_TIMEOUT = 600
+local CLOSED_TTL = 300
 local COLS = 96
 
 local held = { runs = nil, accounts = nil, error = nil }
@@ -235,11 +236,9 @@ local ACTIONS = {
     end
   end,
   ["claudeaccounts.new_on_preferred"] = function()
-    local account = model.preferred(accounts())
-    if account then
-      new_session(account)
-    else
-      say("no accounts read yet", "bad")
+    state.new_on_preferred = true
+    if not held.accounts then
+      refresh()
     end
   end,
   ["claudeaccounts.move"] = function()
@@ -391,7 +390,7 @@ local function ask_runs()
   state.refresh = nil
   run(LIST_KEY, helper() .. " list", {
     machine = "local",
-    ttl = LIST_TTL,
+    ttl = state.open and LIST_TTL or CLOSED_TTL,
     timeout = 60,
     refresh = refreshing or nil,
   })
@@ -401,11 +400,25 @@ local function ask_runs()
   end
 end
 
+local function start_waiting_session()
+  if state.new_on_preferred and held.accounts then
+    state.new_on_preferred = nil
+    new_session(model.preferred(held.accounts))
+  end
+end
+
 local function render(_)
+  local granted = (thurbox.granted or {}).run
+  if granted then
+    ask_runs()
+    read_list()
+    poll_job()
+    start_waiting_session()
+  end
   if not state.open then
     return { type = "text", text = "" }
   end
-  if not (thurbox.granted or {}).run then
+  if not granted then
     return modal.frame("Claude accounts", {
       cols = COLS,
       rows = 4,
@@ -418,10 +431,6 @@ local function render(_)
       },
     })
   end
-  ask_runs()
-  read_list()
-  poll_job()
-
   local list = items()
   local c = ui.cursor(NAME, list)
   local counts = model.counts(accounts(), thurbox.sessions)
@@ -584,7 +593,8 @@ return {
     if state.confirm or state.mode then
       return on_mode_key(key)
     end
-    local action = KEYS[key.char or key.key] or KEYS[key.key]
+    local action = not (key.ctrl or key.alt or key.cmd)
+      and (KEYS[key.char or key.key] or KEYS[key.key])
     if action then
       ACTIONS[action]()
     end
