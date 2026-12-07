@@ -23,8 +23,8 @@ gate:
       - tests/e2e/new_session.sh
       - tests/e2e/pane.sh
     instructions: >-
-      Needs tmux, python3, git, and `thurbox`, `thurbox-cli`, `fleet` and
-      `runtime-mux` on PATH (or THURBOX_BIN / FLEET_BIN naming their
+      Needs tmux, python3, git, and `thurbox`, `thurbox-cli`, `fleet`,
+      `runtime-mux` and `workspace-git` on PATH (or THURBOX_BIN / FLEET_BIN naming their
       directories) at the version CI pins in .github/workflows/ci.yml. They
       run under a throwaway HOME.
 

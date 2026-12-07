@@ -17,12 +17,12 @@ shot() {
 wait_for() {
   local pattern="$1" what="$2" tries="${3:-75}"
   for _ in $(seq "$tries"); do
-    if capture | grep -Eq -- "$pattern"; then return 0; fi
+    if capture | grep -E -- "$pattern" >/dev/null; then return 0; fi
     sleep 0.2
   done
   die "$what"
 }
-never() { if capture | grep -Eq -- "$1"; then die "$2"; fi; }
+never() { if capture | grep -E -- "$1" >/dev/null; then die "$2"; fi; }
 at() {
   capture | python3 -c '
 import re, sys

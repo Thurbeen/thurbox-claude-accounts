@@ -10,9 +10,9 @@ die() {
     printf '%s\n' '--- fleet up ---' >&2
     tail -n 40 "$ROOT/up.log" >&2 || true
   fi
-  if [ -n "${FLEET_CONFIG:-}" ]; then
+  if [ -n "${FLEET:-}" ] && [ -n "${ROOT:-}" ]; then
     printf '%s\n' '--- tasks ---' >&2
-    "$FLEET" list tasks --json 2>&1 | python3 -c '
+    "$FLEET" list tasks --json 2>/dev/null | python3 -c '
 import json, sys
 try:
     tasks = json.load(sys.stdin)
@@ -67,7 +67,7 @@ SCREEN=""
 
 stop_all() {
   [ -n "${USAGE_PID:-}" ] && kill "$USAGE_PID" >/dev/null 2>&1 || true
-  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 && wait "$UP_PID" 2>/dev/null || true
+  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 && timeout 10 tail --pid="$UP_PID" -f /dev/null || true
   [ -n "$SCREEN" ] && tmux -L "$SCREEN" kill-server >/dev/null 2>&1 || true
   tmux -L "$THURBOX_SOCKET" kill-server >/dev/null 2>&1 || true
   for sock in "$TMUX_TMPDIR"/tmux-*/*; do
