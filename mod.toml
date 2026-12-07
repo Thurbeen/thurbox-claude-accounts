@@ -5,5 +5,5 @@ requires_thurbox = ">=3.38.0"
 pane = { source = "plugins/77_claude_accounts.lua", path = "mods/77_claude_accounts.lua" }
 
 [gallery]
-media = "media/after-accounts.png"
+media = "https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-accounts.png"
 media_alt = "The Claude accounts picker: plan, 5-hour and weekly quota bars, and sessions per account"

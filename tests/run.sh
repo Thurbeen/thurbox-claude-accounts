@@ -9,5 +9,6 @@ ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 ln -s "$HERE" "$ROOT/thurbox-claude-accounts"
 
+"$HERE/tests/no-captures.sh"
 LUA_PATH="$ROOT/?.lua" "$LUA" "$HERE/tests/unit.lua"
 python3 -m unittest discover -s "$HERE/tests" -p 'test_*.py' 2>&1 | tail -3

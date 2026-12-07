@@ -6,6 +6,25 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() {
   printf '\033[1;31mFAIL:\033[0m %s\n' "$*" >&2
+  if [ -s "${ROOT:-}/up.log" ]; then
+    printf '%s\n' '--- fleet up ---' >&2
+    tail -n 40 "$ROOT/up.log" >&2 || true
+  fi
+  if [ -n "${FLEET_CONFIG:-}" ]; then
+    printf '%s\n' '--- tasks ---' >&2
+    "$FLEET" list tasks --json 2>&1 | python3 -c '
+import json, sys
+try:
+    tasks = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for t in tasks:
+    s = t.get("status") or {}
+    print(t["metadata"]["name"], s.get("sessionState"), s.get("agentState"))
+    for c in s.get("conditions") or []:
+        print("  ", c.get("type"), c.get("status"), c.get("reason"), c.get("message") or "")
+' >&2 || true
+  fi
   if [ -n "${SCREEN:-}" ]; then
     printf '%s\n' '--- last frame ---' >&2
     capture >&2 || true

@@ -4,7 +4,7 @@ Several Claude Code accounts in one thurbox: see each account's login and
 quota, start a session on the account you choose, and move a running session
 to another account with its conversation.
 
-![The accounts picker: one line per account with its plan, 5-hour and weekly quota bars and session count](media/after-accounts.png)
+![The accounts picker: one line per account with its plan, 5-hour and weekly quota bars and session count](https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-accounts.png)
 
 ## Install
 
@@ -227,7 +227,8 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
-| `demo/record.sh` | Re-records the pictures in `media/` from `tests/e2e/pane.sh` |
+| `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |
+| `demo/record.sh` | Records the demo pictures with the Doom theme into `media/`, which git ignores. Upload them to the release |
 
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.
@@ -236,5 +237,5 @@ Code's hooks do, and mock accounts. They never read a real login.
 
 | Before | After |
 | --- | --- |
-| ![The command palette has no account command](media/before-palette.png) | ![Picking the account to move a session to](media/after-pick.png) |
-| ![The session list without account chips](media/before-sessions.png) | ![Moved: the session runs on work, on the same conversation, and its row says so](media/after-moved.png) |
+| ![The command palette has no account command](https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/before-palette.png) | ![Picking the account to move a session to](https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-pick.png) |
+| ![The session list without account chips](https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/before-sessions.png) | ![Moved: the session runs on work, on the same conversation, and its row says so](https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-moved.png) |
