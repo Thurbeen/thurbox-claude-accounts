@@ -7,7 +7,7 @@ fleet_init
 mock_login "$HOME/.claude" max
 "$HERE/bin/claude-accounts" add work >/dev/null
 mock_login "$HOME/.claude-work" pro
-"$FLEET" version --json | grep -q '"claude-work"' || die "Fleet does not list the claude-work harness"
+"$FLEET" version --json | grep >/dev/null '"claude-work"' || die "Fleet does not list the claude-work harness"
 
 "$FLEET" up >"$ROOT/up.log" 2>&1 &
 UP_PID=$!
@@ -25,7 +25,7 @@ SLUG="$HOME/.claude/projects/$(printf '%s' "$WS" | sed 's/[^A-Za-z0-9]/-/g')"
 [ -f "$SLUG/$CONV.jsonl" ] || die "no transcript for $CONV in the default account"
 
 log "move it to the work account"
-"$HERE/bin/claude-accounts" move orig work | tee "$ROOT/move.out" | grep -q $'^ok\tmoved\torig\torig-work\twork' ||
+"$HERE/bin/claude-accounts" move orig work | tee "$ROOT/move.out" | grep >/dev/null $'^ok\tmoved\torig\torig-work\twork' ||
   die "move did not succeed: $(cat "$ROOT/move.out")"
 
 log "the moved session resumed the same conversation, in the work account's directory"
@@ -44,8 +44,8 @@ PY
 log "the original is kept: paused, labelled, its transcript and directory untouched"
 [ -f "$SLUG/$CONV.jsonl" ] || die "the original transcript is gone"
 [ -d "$WS" ] || die "the workspace directory is gone"
-"$FLEET" get task orig | grep -q '"claude-accounts.thurbox.dev/moved-to": *"orig-work"' || die "orig is not labelled moved-to"
-"$FLEET" get task orig | grep -q '"thurbox.dev/name": *"Fix login (moved)"' || die "orig was not renamed"
+"$FLEET" get task orig | grep >/dev/null '"claude-accounts.thurbox.dev/moved-to": *"orig-work"' || die "orig is not labelled moved-to"
+"$FLEET" get task orig | grep >/dev/null '"thurbox.dev/name": *"Fix login (moved)"' || die "orig was not renamed"
 wait_task orig status.sessionState Paused "orig was not paused"
 
 log "a second move of the original is refused"

@@ -137,10 +137,10 @@ wait_for 'moving fix-login to work' "the move did not start" 50
 wait_for 'moved: fix-login now runs on work as fix-login-work' "the move did not finish" 600
 [ "$(task_field fix-login-work status.conversation)" = "$CONV" ] || die "fix-login-work did not resume $CONV"
 for _ in $(seq 50); do
-  "$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' && break
+  "$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' && break
   sleep 0.2
 done
-"$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
+"$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
 wait_for '▸ fix-login runs on work' "the moved session is not selected" 150
 wait_for 'fix-login .*◆work' "the moved session's row does not carry its new account" 150
 shot 06-moved
@@ -167,7 +167,7 @@ send Enter
 wait_for 'team is logged out: log in from a terminal, then press r' "enter on team did not say how to log in" 100
 wait_for "CLAUDE_CONFIG_DIR=$HOME/.claude-team claude auth login" "the login command is not shown" 50
 sleep 1
-"$FLEET" list tasks --json | grep -q '"claude-team"' && die "enter on a logged-out account started a session"
+"$FLEET" list tasks --json | grep >/dev/null '"claude-team"' && die "enter on a logged-out account started a session"
 shot 04-login
 
 log "esc closes the pane, and the paused original shows in the session list"

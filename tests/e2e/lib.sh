@@ -41,6 +41,7 @@ THURBOX="$(bin "${THURBOX_BIN:-}" thurbox)" || die "thurbox not found"
 THURBOX_CLI="$(bin "${THURBOX_BIN:-}" thurbox-cli)" || die "thurbox-cli not found"
 FLEET="$(bin "${FLEET_BIN:-}" fleet)" || die "fleet not found"
 RUNTIME_MUX="$(bin "${FLEET_BIN:-}" runtime-mux)" || die "runtime-mux not found"
+WORKSPACE_GIT="$(bin "${FLEET_BIN:-}" workspace-git)" || die "workspace-git not found"
 for tool in tmux python3; do command -v "$tool" >/dev/null || die "$tool not found"; done
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-accounts-e2e.XXXXXX")"
@@ -55,6 +56,7 @@ mkdir -p "$FAKES"
 cp "$HERE"/tests/fakes/claude "$FAKES"/
 ln -s "$FLEET" "$FAKES/fleet"
 ln -s "$RUNTIME_MUX" "$FAKES/runtime-mux"
+ln -s "$WORKSPACE_GIT" "$FAKES/workspace-git"
 export PATH="$FAKES:$PATH"
 USAGE="$ROOT/usage.json"
 coproc USAGE_SERVER { exec "$HERE/tests/fakes/usage-server" "$USAGE"; }
@@ -65,7 +67,7 @@ SCREEN=""
 
 stop_all() {
   [ -n "${USAGE_PID:-}" ] && kill "$USAGE_PID" >/dev/null 2>&1 || true
-  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 || true
+  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 && wait "$UP_PID" 2>/dev/null || true
   [ -n "$SCREEN" ] && tmux -L "$SCREEN" kill-server >/dev/null 2>&1 || true
   tmux -L "$THURBOX_SOCKET" kill-server >/dev/null 2>&1 || true
   for sock in "$TMUX_TMPDIR"/tmux-*/*; do
