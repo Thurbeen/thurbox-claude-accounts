@@ -9,8 +9,8 @@ done
 
 FRAMES="$(mktemp -d)"
 trap 'rm -rf "$FRAMES"' EXIT
-COLS=150 ROWS=36 SHOTS="$FRAMES/after" "$REPO/tests/e2e/pane.sh"
-COLS=150 ROWS=36 SHOTS="$FRAMES/before" WITH_MOD=0 "$REPO/tests/e2e/pane.sh"
+THEME=doom COLS=150 ROWS=36 SHOTS="$FRAMES/after" "$REPO/tests/e2e/pane.sh"
+THEME=doom COLS=150 ROWS=36 SHOTS="$FRAMES/before" WITH_MOD=0 "$REPO/tests/e2e/pane.sh"
 
 render() {
   local ans="$1" png="$2"

@@ -1,1 +1,13 @@
 __pycache__/
+media/
+*.png
+*.webp
+*.avif
+*.apng
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.webm
+*.cast
+*.ans

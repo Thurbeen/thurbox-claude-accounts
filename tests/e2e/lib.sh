@@ -6,6 +6,25 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() {
   printf '\033[1;31mFAIL:\033[0m %s\n' "$*" >&2
+  if [ -s "${ROOT:-}/up.log" ]; then
+    printf '%s\n' '--- fleet up ---' >&2
+    tail -n 40 "$ROOT/up.log" >&2 || true
+  fi
+  if [ -n "${FLEET:-}" ] && [ -n "${ROOT:-}" ]; then
+    printf '%s\n' '--- tasks ---' >&2
+    "$FLEET" list tasks --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    tasks = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for t in tasks:
+    s = t.get("status") or {}
+    print(t["metadata"]["name"], s.get("sessionState"), s.get("agentState"))
+    for c in s.get("conditions") or []:
+        print("  ", c.get("type"), c.get("status"), c.get("reason"), c.get("message") or "")
+' >&2 || true
+  fi
   if [ -n "${SCREEN:-}" ]; then
     printf '%s\n' '--- last frame ---' >&2
     capture >&2 || true
@@ -22,6 +41,7 @@ THURBOX="$(bin "${THURBOX_BIN:-}" thurbox)" || die "thurbox not found"
 THURBOX_CLI="$(bin "${THURBOX_BIN:-}" thurbox-cli)" || die "thurbox-cli not found"
 FLEET="$(bin "${FLEET_BIN:-}" fleet)" || die "fleet not found"
 RUNTIME_MUX="$(bin "${FLEET_BIN:-}" runtime-mux)" || die "runtime-mux not found"
+WORKSPACE_GIT="$(bin "${FLEET_BIN:-}" workspace-git)" || die "workspace-git not found"
 for tool in tmux python3; do command -v "$tool" >/dev/null || die "$tool not found"; done
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-accounts-e2e.XXXXXX")"
@@ -36,6 +56,7 @@ mkdir -p "$FAKES"
 cp "$HERE"/tests/fakes/claude "$FAKES"/
 ln -s "$FLEET" "$FAKES/fleet"
 ln -s "$RUNTIME_MUX" "$FAKES/runtime-mux"
+ln -s "$WORKSPACE_GIT" "$FAKES/workspace-git"
 export PATH="$FAKES:$PATH"
 USAGE="$ROOT/usage.json"
 coproc USAGE_SERVER { exec "$HERE/tests/fakes/usage-server" "$USAGE"; }
@@ -46,7 +67,7 @@ SCREEN=""
 
 stop_all() {
   [ -n "${USAGE_PID:-}" ] && kill "$USAGE_PID" >/dev/null 2>&1 || true
-  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 || true
+  [ -n "${UP_PID:-}" ] && kill "$UP_PID" >/dev/null 2>&1 && timeout 10 tail --pid="$UP_PID" -f /dev/null || true
   [ -n "$SCREEN" ] && tmux -L "$SCREEN" kill-server >/dev/null 2>&1 || true
   tmux -L "$THURBOX_SOCKET" kill-server >/dev/null 2>&1 || true
   for sock in "$TMUX_TMPDIR"/tmux-*/*; do

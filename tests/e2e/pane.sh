@@ -17,12 +17,12 @@ shot() {
 wait_for() {
   local pattern="$1" what="$2" tries="${3:-75}"
   for _ in $(seq "$tries"); do
-    if capture | grep -Eq -- "$pattern"; then return 0; fi
+    if capture | grep -E -- "$pattern" >/dev/null; then return 0; fi
     sleep 0.2
   done
   die "$what"
 }
-never() { if capture | grep -Eq -- "$1"; then die "$2"; fi; }
+never() { if capture | grep -E -- "$1" >/dev/null; then die "$2"; fi; }
 at() {
   capture | python3 -c '
 import re, sys
@@ -64,6 +64,9 @@ case "$UI_DIR" in "$ROOT"/*) ;; *) die "interface '$UI_DIR' is outside the sandb
 "$THURBOX_CLI" mod new seed >/dev/null
 rm -f "$UI_DIR"/mods/*_seed.lua
 ln -sfn "$HERE" "$UI_DIR/thurbox-claude-accounts"
+if [ -n "${THEME:-}" ]; then
+  printf '{"theme":"%s"}\n' "$THEME" >"$(dirname "$UI_DIR")/interface.json"
+fi
 WITH_MOD="${WITH_MOD:-1}"
 if [ "$WITH_MOD" = 1 ]; then
   printf '\n[[mod]]\nsrc = "git+file://%s"\nfile = "thurbox-claude-accounts/plugins/77_claude_accounts.lua"\n' "$HERE" >>"$UI_DIR/mods.toml"
@@ -121,16 +124,6 @@ sleep 0.4
 send p
 wait_for '★ work' "the wheel did not move the selection to work" 100
 
-log "enter on a logged-out account shows how to log in, and starts no session Fleet would hold"
-click 'team +○'
-sleep 0.4
-send Enter
-wait_for 'team is logged out: log in from a terminal, then press r' "enter on team did not say how to log in" 100
-wait_for "CLAUDE_CONFIG_DIR=$HOME/.claude-team claude auth login" "the login command is not shown" 50
-sleep 1
-"$FLEET" list tasks --json | grep -q '"claude-team"' && die "enter on a logged-out account started a session"
-shot 04-login
-
 log "m picks a target, then asks to confirm the move"
 send m
 wait_for 'Move fix-login from default to…' "m did not open the target picker"
@@ -144,10 +137,10 @@ wait_for 'moving fix-login to work' "the move did not start" 50
 wait_for 'moved: fix-login now runs on work as fix-login-work' "the move did not finish" 600
 [ "$(task_field fix-login-work status.conversation)" = "$CONV" ] || die "fix-login-work did not resume $CONV"
 for _ in $(seq 50); do
-  "$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' && break
+  "$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' && break
   sleep 0.2
 done
-"$FLEET" get task fix-login | grep -q '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
+"$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
 wait_for '▸ fix-login runs on work' "the moved session is not selected" 150
 wait_for 'fix-login .*◆work' "the moved session's row does not carry its new account" 150
 shot 06-moved
@@ -166,6 +159,16 @@ wait_for 'review +○ logged out' "no review row" 150
 log "a double-click starts a session on that account"
 click 'work +pro' 2
 wait_for 'work +pro .*2 sessions' "a double-click on work did not start a session on it" 300
+
+log "enter on a logged-out account shows how to log in, and starts no session Fleet would hold"
+click 'team +○'
+sleep 0.4
+send Enter
+wait_for 'team is logged out: log in from a terminal, then press r' "enter on team did not say how to log in" 100
+wait_for "CLAUDE_CONFIG_DIR=$HOME/.claude-team claude auth login" "the login command is not shown" 50
+sleep 1
+"$FLEET" list tasks --json | grep >/dev/null '"claude-team"' && die "enter on a logged-out account started a session"
+shot 04-login
 
 log "esc closes the pane, and the paused original shows in the session list"
 send Escape

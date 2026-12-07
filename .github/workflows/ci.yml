@@ -46,13 +46,14 @@ jobs:
   e2e:
     name: End to end
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tmux
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq tmux
-      - name: Fetch thurbox, fleet and runtime-mux
+      - name: Fetch thurbox, fleet, runtime-mux and workspace-git
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           cd "$RUNNER_TEMP/bin"
@@ -61,7 +62,7 @@ jobs:
           curl -sSfL -o "$archive" "$base/$archive"
           curl -sSfL -o sums.txt "$base/thurbox-${THURBOX_TAG#v}-sha256sums.txt"
           grep "  $archive\$" sums.txt | sha256sum -c -
-          tar xzf "$archive" thurbox thurbox-cli fleet runtime-mux
+          tar xzf "$archive" thurbox thurbox-cli fleet runtime-mux workspace-git
           ./fleet --version
       - name: A move with real Fleet and runtime-mux
         run: THURBOX_BIN="$RUNNER_TEMP/bin" FLEET_BIN="$RUNNER_TEMP/bin" tests/e2e/move_session.sh
