@@ -20,6 +20,7 @@ gate:
   - name: e2e
     run:
       - tests/e2e/move_session.sh
+      - tests/e2e/new_session.sh
       - tests/e2e/pane.sh
     instructions: >-
       Needs tmux, python3, git, and `thurbox`, `thurbox-cli`, `fleet` and
