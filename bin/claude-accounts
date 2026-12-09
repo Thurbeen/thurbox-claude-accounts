@@ -166,12 +166,11 @@ def write_profile(name):
     if os.path.exists(path):
         with open(path) as f:
             if f.read() == text:
-                return False
+                return
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         f.write(text)
     os.replace(tmp, path)
-    return True
 
 
 def accounts():
@@ -309,21 +308,15 @@ def cmd_add(args):
         target = os.path.join(path, item)
         if os.path.lexists(source) and not os.path.lexists(target):
             os.symlink(source, target)
-    changed = [write_profile(each) for each in (name, "default")]
-    print(f"ok\tadded\t{name}\t{load_profiles(any(changed))}")
+    for each in (name, "default"):
+        write_profile(each)
+    print(f"ok\tadded\t{name}")
 
 
 def cmd_sync(_args):
-    changed = [write_profile(name) for name in accounts()]
-    print(f"ok\tsynced\t{load_profiles(any(changed))}")
-
-
-def load_profiles(changed):
-    if not changed:
-        return "unchanged"
-    if fleet("service", "status", check=False).returncode == 0:
-        return "restart-needed\tfleet service restart"
-    return "restart-needed\tfleet up"
+    for name in accounts():
+        write_profile(name)
+    print("ok\tsynced")
 
 
 def cmd_prefer(args):
@@ -481,11 +474,7 @@ def cmd_move(args):
     if not existing:
         if not quiet and status.get("agentState") != "idle":
             raise Refused(f"{task_name} is {status.get('agentState') or 'busy'}: wait until it is idle")
-        loaded = load_profiles(write_profile("default"))
-        if loaded != "unchanged":
-            how = loaded.split("\t")[1]
-            how = "restart fleet up" if how == "fleet up" else how
-            raise Refused(f"Fleet must restart to load claude-default ({how}), then move again")
+        write_profile("default")
         copy_transcript(account_dir(source), account_dir(target), conversation)
         manifest = {
             "apiVersion": "fleet/v1alpha1",

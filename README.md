@@ -18,7 +18,8 @@ float, so it needs no layout slot. `Alt+A` opens it, and so does
 
 Requirements:
 
-- thurbox 3.38.0 or later, with Fleet.
+- thurbox 3.42.1 or later, with Fleet. From 3.42.1, Fleet reads a profile
+  written while it runs, so a new account starts sessions with no restart.
 - `python3` on PATH. The helper `bin/claude-accounts` uses only its standard
   library.
 - `sh` on PATH. A session's agent starts through it.
@@ -157,12 +158,6 @@ label, copies nothing again, and continues from step 4.
 
 ## Limits
 
-- Fleet reads harness profiles when `fleet up` starts, and the mod never
-  restarts Fleet. When `a` writes a new or changed profile, the pane says that
-  Fleet must restart before the account can start sessions, and shows the
-  command: `fleet service restart`, or `restart fleet up` when Fleet runs
-  outside a service. Until then, a session on the account fails to start.
-
 - thurbox finds a Claude transcript in its own `CLAUDE_CONFIG_DIR` only. A
   thurbox feature that reads transcripts may not find one of a session on
   another account.
@@ -186,7 +181,7 @@ them.
 | Token for the quota | `<config dir>/.credentials.json` | `claudeAiOauth.accessToken`, `claudeAiOauth.expiresAt` (ms) |
 | Usage | `GET https://api.anthropic.com/api/oauth/usage` | `five_hour` and `seven_day`, each `{ utilization, resets_at }` |
 | Preferred account | `$XDG_STATE_HOME/thurbox-claude-accounts/preferred` | one account name |
-| Fleet | `fleet list tasks --json`, `fleet get task`, `fleet service status` | Fleet's JSON |
+| Fleet | `fleet list tasks --json`, `fleet get task` | Fleet's JSON |
 | thurbox | `thurbox.sessions`, `thurbox.repos`, `store.selected` | thurbox API 6 |
 | Environment | `CLAUDE_ACCOUNTS_MOVE_TIMEOUT` | seconds, default 180 |
 
@@ -209,14 +204,14 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 | Verb | Output |
 | --- | --- |
 | `list` | per account: `account`, name, config dir, harness, preferred (`1`/`0`), logged in (`yes`/`no`/`?`), login expiry, plan, 5-hour % left, weekly % left, 5-hour reset, weekly reset. Unknown is `?` or `-` |
-| `add <name>` | `ok added <name> <fleet>` |
-| `sync` | `ok synced <fleet>` |
+| `add <name>` | `ok added <name>` |
+| `sync` | `ok synced` |
 | `prefer <name>` | `ok preferred <name>` |
 | `remove <name>` | `ok removed <name> <dir>` |
 | `move <task> <account>` | `ok moved <task> <new task> <account>` |
 
-`<fleet>` is `unchanged`, or `restart-needed` followed by the restart command
-(`fleet service restart` or `fleet up`).
+Fleet picks up a written profile on its next sweep, within about a second,
+and holds a Task on that harness until then. The mod never restarts Fleet.
 
 ## Develop
 
@@ -227,6 +222,7 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
+| `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
 | `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |
 | `demo/record.sh` | Records the demo pictures with the Doom theme into `media/`, which git ignores. Upload them to the release |
 

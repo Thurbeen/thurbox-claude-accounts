@@ -30,6 +30,7 @@ thurbox-claude-accounts is a thurbox interface pane (Lua) and a helper
 | --- | --- |
 | `selene . && stylua --check .` | The Lua is sound and stays in the sandbox |
 | `tests/run.sh` | No captures committed; the model under Lua 5.4; the helper against fakes |
+| `tests/recipe.sh` | mod.toml's [agent] and RECIPE.md follow thurbox's recipe contract |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux |
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs |
 | `tests/e2e/pane.sh` | The pane in a real thurbox |

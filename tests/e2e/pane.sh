@@ -152,8 +152,7 @@ send -l "review"
 wait_for 'name review▏' "the name field does not echo what is typed"
 shot 07-add
 send Enter
-wait_for 'added review. Fleet must restart before review can start sessions:' "adding did not say Fleet must restart" 100
-wait_for 'restart fleet up' "the restart command is not shown" 50
+wait_for 'added review: enter on it shows how to log in' "adding did not say how to go on" 100
 wait_for 'review +○ logged out' "no review row" 150
 
 log "a double-click starts a session on that account"

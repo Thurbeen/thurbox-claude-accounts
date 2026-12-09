@@ -17,6 +17,7 @@ gate:
   - name: unit
     run:
       - tests/run.sh
+      - tests/recipe.sh
   - name: e2e
     run:
       - tests/e2e/move_session.sh

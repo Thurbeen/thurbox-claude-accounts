@@ -1,8 +1,12 @@
 name = "claude-accounts"
 description = "Several Claude Code accounts: login and quota per account, a session on the account you choose, and moving a session between accounts"
 version = "v0.1.0"
-requires_thurbox = ">=3.38.0"
+requires_thurbox = ">=3.42.1"
 pane = { source = "plugins/77_claude_accounts.lua", path = "mods/77_claude_accounts.lua" }
+
+[agent]
+recipe = "RECIPE.md"
+provides = ["accounts"]
 
 [gallery]
 media = "https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-accounts.png"

@@ -16,19 +16,10 @@ wait_up() {
 }
 wait_up
 
-log "add the work account"
+log "add the work account while fleet up runs"
 "$HERE/bin/claude-accounts" add work | tee "$ROOT/add.out"
 mock_login "$HOME/.claude-work" pro
-grep -q $'^ok\tadded\twork' "$ROOT/add.out" || die "add failed: $(cat "$ROOT/add.out")"
-if grep -q $'^ok\tadded\twork\trestart-needed' "$ROOT/add.out"; then
-  log "the helper says fleet up must restart to load claude-work: restart it, as the user would"
-  kill "$UP_PID"
-  wait "$UP_PID" 2>/dev/null || true
-  : >"$ROOT/up.log"
-  "$FLEET" up >"$ROOT/up.log" 2>&1 &
-  UP_PID=$!
-  wait_up
-fi
+[ "$(cat "$ROOT/add.out")" = $'ok\tadded\twork' ] || die "add did not answer 'ok added work' alone: $(cat "$ROOT/add.out")"
 
 log "a session on the work account, as the pane creates it"
 WS="$ROOT/repo"
@@ -62,4 +53,5 @@ import sys, tomllib, os
 print(os.path.join(tomllib.load(open(sys.argv[1], "rb"))["data"]["dir"], "signals", "fake-claude.log"))
 ' "$FLEET_CONFIG")" || die "the agent did not start in the work account's directory"
 
-log "PASS"
+kill -0 "$UP_PID" || die "fleet up stopped"
+log "PASS: fleet up $UP_PID picked up claude-work with no restart"
