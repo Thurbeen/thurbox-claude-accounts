@@ -230,6 +230,17 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.
 
+`tests/e2e/pane.sh` can fail on a busy machine with "a click on team did not
+select it", while CI passes. thurbox 3.42.6 collects a finished `run` only on
+a loop pass that brings no new `run` call (`serve_runs` in
+`crates/thurbox/src/coordinator/mod.rs`). The pane calls `run` on every
+render, as thurbox's interface README asks. After 500 ms with no input,
+thurbox paints on every pass, so a helper run that ends later than that
+shows only after the next key. On CI the helper answers in about 0.2 s. A
+machine running many agents takes 0.5 to 0.7 s. Nothing in the mod or the
+test causes it. Run the test on a quiet machine, or with a thurbox that polls
+finished runs on every pass.
+
 ### Releasing
 
 `mod.toml` on `main` already carries the version of the next release. Push
