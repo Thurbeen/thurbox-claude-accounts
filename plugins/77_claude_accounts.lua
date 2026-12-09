@@ -137,8 +137,7 @@ local function poll_job()
   if result.ok then
     local done = DONE[result.verb]
     if done then
-      local text, level, command_line = done(result.fields)
-      say(text, level or "ok", command_line)
+      say(done(result.fields), "ok")
     else
       say(result.verb, "ok")
     end

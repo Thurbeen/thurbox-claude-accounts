@@ -57,11 +57,14 @@ address.
     `ok added <name>`, `sync` `ok synced`, `prefer` `ok preferred <name>`,
     `remove` `ok removed <name> <dir>`, `move`
     `ok moved <task> <new task> <account>`. A refusal is `error<TAB><message>`
-    with exit status 1.
+    with exit status 1; an unknown verb is `error<TAB>usage: …` with exit
+    status 2.
   - Palette actions `claudeaccounts.toggle`, `claudeaccounts.new_on_preferred`,
     `claudeaccounts.add_open`, `claudeaccounts.refresh_open`, none with
     arguments. The action `claudeaccounts.select { name }` selects that
     account in the open float.
+  - `store.focus_session`, set to `<fleet>:<new task>` after a move, so
+    thurbox selects the moved session.
   - Its state in `thurbox-cli ui state`, mod `claudeaccounts`: `{ open }`.
   - No setting and no `user.*` event.
 - Keys: `Alt+A` (global) opens and closes the float. While it is open: `j`
@@ -117,10 +120,10 @@ address.
 ## Remove
 
 1. For each added account, run `bin/claude-accounts remove <name>`. It
-   deletes only the account's marked profile and is refused while a Task
-   runs on it. Move or delete those Tasks first.
+   deletes only the account's marked profile and is refused while any Task,
+   paused or not, names its harness. Move or delete those Tasks first.
 2. Delete `<Fleet config dir>/harnesses/claude-default.toml` if its first
-   line is `# thurbox-claude-accounts account=default …` and no Task runs on
+   line is `# thurbox-claude-accounts account=default …` and no Task names
    `claude-default`.
 3. The account directories `~/.claude-<name>` hold the user's logins and
    conversations. Ask before deleting any.

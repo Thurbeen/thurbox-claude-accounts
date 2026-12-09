@@ -358,7 +358,8 @@ class FleetLoadsNewProfiles(Sandbox):
         path = os.path.join(self.env["FAKE_FLEET"], "calls.log")
         if not os.path.exists(path):
             return ""
-        return open(path).read()
+        with open(path) as f:
+            return f.read()
 
     def test_add_and_sync_answer_without_a_restart_and_never_ask_fleet_about_its_service(self):
         self.assertEqual(self.run_helper("add", "work").strip(), "ok\tadded\twork")
