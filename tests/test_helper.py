@@ -278,6 +278,11 @@ class Move(Sandbox):
         self.assertLess(calls.index("apply"), calls.index("pause orig"))
         self.assertNotIn("delete", calls)
 
+    def test_a_move_that_writes_claude_default_goes_on_without_a_restart(self):
+        os.remove(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-default.toml"))
+        self.assertIn("ok\tmoved\torig\torig-work", self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"}))
+        self.assertEqual(self.profile("default")["name"], "claude-default")
+
     def test_unconfirmed_move_removes_only_the_new_task(self):
         out = self.run_helper("move", "orig", "work", ok=False, extra={"CLAUDE_ACCOUNTS_MOVE_TIMEOUT": "0.3"})
         self.assertIn("error\t", out)
@@ -352,32 +357,15 @@ class FleetLoadsNewProfiles(Sandbox):
     def calls(self):
         path = os.path.join(self.env["FAKE_FLEET"], "calls.log")
         if not os.path.exists(path):
-            return []
-        with open(path) as f:
-            return [line.strip() for line in f]
+            return ""
+        return open(path).read()
 
-    def test_a_new_profile_asks_for_a_service_restart_and_restarts_nothing(self):
-        self.env["FAKE_FLEET_SERVICE"] = "running"
-        self.assertIn("ok\tadded\twork\trestart-needed\tfleet service restart", self.run_helper("add", "work"))
-        self.assertNotIn("service restart", self.calls())
-
-    def test_without_a_service_it_asks_to_restart_fleet_up(self):
-        self.assertIn("ok\tadded\twork\trestart-needed\tfleet up", self.run_helper("add", "work"))
-        self.assertNotIn("service restart", self.calls())
-
-    def test_an_unchanged_profile_needs_no_restart(self):
-        self.run_helper("add", "work")
-        self.assertIn("ok\tadded\twork\tunchanged", self.run_helper("add", "work"))
-        self.assertIn("ok\tsynced\tunchanged", self.run_helper("sync"))
-
-    def test_sync_asks_for_a_restart_when_it_rewrites_a_profile(self):
-        self.env["FAKE_FLEET_SERVICE"] = "running"
-        self.run_helper("add", "work")
+    def test_add_and_sync_answer_without_a_restart_and_never_ask_fleet_about_its_service(self):
+        self.assertEqual(self.run_helper("add", "work").strip(), "ok\tadded\twork")
         with open(os.path.join(self.home, ".config", "fleet", "harnesses", "claude-work.toml"), "a") as f:
             f.write("\n")
-        self.assertIn("ok\tsynced\trestart-needed\tfleet service restart", self.run_helper("sync"))
-        self.assertNotIn("service restart", self.calls())
-
+        self.assertEqual(self.run_helper("sync").strip(), "ok\tsynced")
+        self.assertNotIn("service", self.calls())
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  THURBOX_TAG: v3.38.0
+  THURBOX_TAG: v3.42.6
 
 jobs:
   lint:
@@ -42,6 +42,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq lua5.4
       - run: tests/run.sh
+      - run: tests/recipe.sh
 
   e2e:
     name: End to end

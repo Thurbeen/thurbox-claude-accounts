@@ -65,11 +65,6 @@ end
 
 local DONE = {
   added = function(f)
-    if f[2] == "restart-needed" then
-      return ("added %s. Fleet must restart before %s can start sessions:"):format(f[1], f[1]),
-        "warn",
-        f[3] == "fleet up" and "restart fleet up" or f[3]
-    end
     return ("added %s: enter on it shows how to log in"):format(f[1])
   end,
   preferred = function(f)
