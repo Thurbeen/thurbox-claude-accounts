@@ -9,5 +9,5 @@ recipe = "RECIPE.md"
 provides = ["accounts"]
 
 [gallery]
-media = "https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.0/after-accounts.png"
-media_alt = "The Claude accounts picker: plan, 5-hour and weekly quota bars, and sessions per account"
+media = "https://github.com/Thurbeen/thurbox-claude-accounts/releases/download/v0.1.1/demo.gif"
+media_alt = "The Claude accounts picker on mock accounts: plan, 5-hour and weekly quota bars and sessions per account; a session moves from default to work, the move is confirmed, and a new account gets a name"

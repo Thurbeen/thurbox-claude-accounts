@@ -225,7 +225,7 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 | `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
 | `tests/version.sh <tag>` | `mod.toml` at that tag says `version = "<tag>"`. The Release workflow runs it on every `v*` tag |
 | `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |
-| `demo/record.sh` | Records the demo pictures with the Doom theme into `media/`, which git ignores. Upload them to the release |
+| `demo/record.sh` | Records the demo pictures and `demo.gif`, built from the after pictures, with the Doom theme into `media/`, which git ignores. Upload them to the release; `[gallery] media` in `mod.toml` names its `demo.gif` |
 
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.

@@ -29,7 +29,10 @@ PY
 mkdir -p "$OUT"
 render "$FRAMES/before/01-sessions.ans" "$OUT/before-sessions.png"
 render "$FRAMES/before/02-palette.ans" "$OUT/before-palette.png"
+STILLS=()
 for frame in 03-accounts 04-pick 05-confirm 06-moved 07-add; do
   render "$FRAMES/after/$frame.ans" "$OUT/after-${frame#*-}.png"
+  STILLS+=("$OUT/after-${frame#*-}.png")
 done
+magick -delay 250 -loop 0 "${STILLS[@]}" -layers optimize "$OUT/demo.gif"
 echo "wrote $OUT"
