@@ -223,11 +223,19 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
 | `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
+| `tests/version.sh <tag>` | `mod.toml` at that tag says `version = "<tag>"`. The Release workflow runs it on every `v*` tag |
 | `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |
 | `demo/record.sh` | Records the demo pictures with the Doom theme into `media/`, which git ignores. Upload them to the release |
 
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.
+
+### Releasing
+
+`mod.toml` on `main` already carries the version of the next release. Push
+that version as a tag, wait for the Release workflow to pass on it, then
+create the release from the existing tag. Then bump `mod.toml` to the next
+patch in a pull request.
 
 ### Before and after
 
