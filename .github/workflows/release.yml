@@ -1,0 +1,25 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to check
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: mod.toml version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: tests/version.sh "$TAG"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
