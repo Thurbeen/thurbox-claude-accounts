@@ -225,7 +225,7 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 | `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
 | `tests/version.sh <tag>` | `mod.toml` at that tag says `version = "<tag>"`. The Release workflow runs it on every `v*` tag |
 | `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |
-| `demo/record.sh` | Records the demo pictures with the Doom theme into `media/`, which git ignores. Upload them to the release |
+| `demo/record.sh` | Records the demo pictures and `demo.gif`, built from the after pictures, with the Doom theme into `media/`, which git ignores. Upload them to the release; `[gallery] media` in `mod.toml` names the `demo.gif` of a release |
 
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.
@@ -245,8 +245,10 @@ finished runs on every pass.
 
 `mod.toml` on `main` already carries the version of the next release. Push
 that version as a tag, wait for the Release workflow to pass on it, then
-create the release from the existing tag. Then bump `mod.toml` to the next
-patch in a pull request.
+create the release from the existing tag. Run `demo/record.sh` and upload
+the pictures and `demo.gif` from `media/` to the release; when the gallery
+should show the new GIF, point `[gallery] media` in `mod.toml` at it. Then bump
+`mod.toml` to the next patch in a pull request.
 
 ### Before and after
 
