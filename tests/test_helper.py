@@ -175,6 +175,39 @@ class AddAccount(Sandbox):
         self.assertTrue(os.path.exists(os.path.join(self.dir_of("work"), "fake-auth.json")))
 
 
+class AccountConfig(Sandbox):
+    def write_config(self, text):
+        path = os.path.join(self.home, ".config", "thurbox-claude-accounts")
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "config.toml"), "w") as f:
+            f.write(text)
+
+    def listed(self):
+        return {row[1]: row for row in rows(self.run_helper("list"))}
+
+    def test_list_carries_the_alias_and_colour_from_the_config(self):
+        self.run_helper("add", "work")
+        self.write_config('[accounts.work]\nlabel = "wk"\ncolour = "accent"\n')
+        accounts = self.listed()
+        self.assertEqual(accounts["work"][12:14], ["wk", "accent"])
+        self.assertEqual(accounts["default"][12:14], ["-", "-"])
+
+    def test_list_has_both_columns_without_a_config(self):
+        self.run_helper("add", "work")
+        self.assertEqual(self.listed()["work"][12:14], ["-", "-"])
+
+    def test_a_broken_or_odd_config_is_ignored(self):
+        self.run_helper("add", "work")
+        for text in ["[accounts\n", "accounts = 3\n", "[accounts]\nwork = 1\n", '[accounts.work]\nlabel = 5\ncolour = ["x"]\n']:
+            self.write_config(text)
+            self.assertEqual(self.listed()["work"][12:14], ["-", "-"], text)
+
+    def test_a_tab_or_newline_in_the_config_cannot_split_a_row(self):
+        self.run_helper("add", "work")
+        self.write_config('[accounts.work]\nlabel = "a\\tb\\nc"\n')
+        self.assertEqual(self.listed()["work"][12], "a b c")
+
+
 class PreferAndRemove(Sandbox):
     def test_prefer_marks_one_account_and_remove_keeps_the_dir(self):
         self.run_helper("add", "work")

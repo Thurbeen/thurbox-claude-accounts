@@ -38,6 +38,10 @@ local function header(view, width)
       text = view.session_account or (s.agent .. " · not a Claude account"),
       style = { fg = theme.accent, bold = true },
     },
+    {
+      text = view.session_label and (" ◆" .. view.session_label) or "",
+      style = { fg = theme.muted },
+    },
   }
 end
 
@@ -180,6 +184,18 @@ function M.pane(view, ctx)
   return frame(view, cols, children)
 end
 
+function M.chip_colour(account)
+  local configured = account.colour and theme.role(account.colour)
+  if configured then
+    return configured
+  end
+  local tight = account.session
+  if account.week and (not tight or account.week < tight) then
+    tight = account.week
+  end
+  return account.logged == "no" and theme.bad or looks.tone(tight)
+end
+
 function M.tag_rows(tree, accounts)
   if not accounts then
     return tree
@@ -188,16 +204,19 @@ function M.tag_rows(tree, accounts)
   for _, session in ipairs(thurbox.sessions or {}) do
     by_id[session.id] = model.account_of(accounts, session.agent)
   end
-  local tone_of = {}
+  local chips = {}
   for _, account in ipairs(accounts) do
-    local tight = account.session
-    if account.week and (not tight or account.week < tight) then
-      tight = account.week
-    end
-    tone_of[account.name] = account.logged == "no" and theme.bad or looks.tone(tight)
+    chips[account.name] = {
+      text = "◆" .. model.label(account.name, account.alias),
+      fg = M.chip_colour(account),
+    }
   end
   return model.tag_tree(tree, by_id, function(name, near)
-    return { text = "◆" .. name, style = { fg = tone_of[name], bg = near and near.bg } }
+    local chip = chips[name]
+    if name == "default" or not chip then
+      return nil
+    end
+    return { text = chip.text, style = { fg = chip.fg, bg = near and near.bg } }
   end)
 end
 

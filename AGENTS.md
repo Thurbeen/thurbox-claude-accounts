@@ -35,6 +35,7 @@ thurbox-claude-accounts is a thurbox interface pane (Lua) and a helper
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux |
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs |
 | `tests/e2e/pane.sh` | The pane in a real thurbox |
+| `tests/e2e/session_list.sh` | The account marker in the session list |
 
 The e2e tests run under a throwaway HOME and refuse an interface outside it.
 

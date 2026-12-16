@@ -110,7 +110,7 @@ wait_for 'work +pro +5h ▰+▱* +82% +wk ▰+▱* +91%' "no work row"
 wait_for 'team +○ logged out · enter: how to log in' "the logged-out team row does not say how to log in"
 wait_for '\+ add account…' "no add row"
 wait_for '▸ fix-login runs on default' "the header does not name the session's account"
-wait_for 'fix-login .*◆default' "the session row carries no account chip"
+never 'fix-login .*◆default' "the default account's row carries a chip"
 never 'mock@example.invalid' "an email is on screen"
 shot 03-accounts
 
@@ -173,7 +173,8 @@ log "esc closes the pane, and the paused original shows in the session list"
 send Escape
 sleep 0.5
 never 'Claude accounts' "esc did not close the pane"
-wait_for 'fix-log.*◆default +paused' "the original is not shown paused on its old account" 150
+wait_for 'fix-log.* +paused' "the original is not shown paused" 150
+never 'fix-log.*◆default' "the default account's row carries a chip"
 
 log "the palette opens it"
 send C-p
