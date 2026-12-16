@@ -203,6 +203,65 @@ check("a row too narrow for the chip is left as it was", function()
   eq(row_text(spans), "○ docs9s", "row")
 end)
 
+check(
+  "an account's label is its alias, else initials, else its name, in 4 cells at most",
+  function()
+    eq(model.label("client-acme-production"), "cap", "initials of a long name")
+    eq(model.label("work"), "work", "a short name")
+    eq(model.label("enterprise"), "ente", "a long single word")
+    eq(model.label("a-b-c-d-e"), "abcd", "initials stop at 4")
+    eq(model.label("work", "wk"), "wk", "an alias wins")
+    eq(model.label("work", "workstation"), "work", "an alias is cut to 4")
+    eq(model.label("work", "é€ü☃x"), "é€ü☃", "an alias is cut by characters")
+    eq(model.label("work", ""), "work", "an empty alias is no alias")
+    eq(model.label("work", "  "), "work", "a blank alias is no alias")
+    eq(model.label("work", " wk "), "wk", "an alias is trimmed")
+  end
+)
+
+check("a configured colour that names a role wins, an unknown one keeps the fallback", function()
+  local roles = { accent = "ACCENT" }
+  local function role_of(name)
+    return roles[name]
+  end
+  eq(model.chip_colour({ colour = "accent" }, role_of, "tone"), "ACCENT", "known role")
+  eq(model.chip_colour({ colour = "nope" }, role_of, "tone"), "tone", "unknown role")
+  eq(model.chip_colour({}, role_of, "tone"), "tone", "no colour")
+end)
+
+check("parse reads the alias and colour columns", function()
+  local accounts = assert(
+    model.parse(
+      LIST .. "\naccount\tpro\t/h/.claude-pro\tclaude-pro\t0\tyes\t-\t-\t-\t-\t-\t-\tp\taccent"
+    )
+  )
+  eq(accounts[3].alias, "p", "alias")
+  eq(accounts[3].colour, "accent", "colour")
+  eq(accounts[2].alias, nil, "no alias")
+  eq(accounts[2].colour, nil, "no colour")
+end)
+
+check("a default row gets no chip, another gets a chip", function()
+  local function row()
+    return { { text = "○ docs-pass          " }, { text = "9s" } }
+  end
+  local mine, other = row(), row()
+  local tree = {
+    type = "box",
+    children = {
+      { type = "text", id = "a", class = "session-row", text = { mine } },
+      { type = "text", id = "b", class = "session-row", text = { other } },
+    },
+  }
+  model.tag_tree(tree, { a = "default", b = "side" }, function(name)
+    if name ~= "default" then
+      return { text = "◆sd" }
+    end
+  end)
+  eq(row_text(mine), "○ docs-pass          9s", "default row")
+  eq(row_text(other), "○ docs-pass      ◆sd 9s", "other row")
+end)
+
 check("a window turns amber at 70% used and red at 90% used", function()
   eq(looks.tone(31), "ok", "69% used")
   eq(looks.tone(30), "warn", "70% used")

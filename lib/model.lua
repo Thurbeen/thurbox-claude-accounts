@@ -40,6 +40,8 @@ function M.parse(stdout)
         week = tonumber(known(f[10]) or ""),
         session_reset = known(f[11]),
         week_reset = known(f[12]),
+        alias = known(f[13]),
+        colour = known(f[14]),
       }
     end
   end
@@ -47,6 +49,27 @@ function M.parse(stdout)
     return nil, "no accounts in the answer"
   end
   return accounts
+end
+
+local LABEL_CELLS = 4
+
+local function initials(name)
+  local out = {}
+  for part in name:gmatch("[^-]+") do
+    out[#out + 1] = part:sub(1, 1)
+  end
+  return table.concat(out)
+end
+
+function M.label(name, alias)
+  alias = alias and alias:match("^%s*(.-)%s*$")
+  local text = known(alias) or (name:find("-", 1, true) and initials(name)) or name
+  local cut = utf8.offset(text, LABEL_CELLS + 1)
+  return cut and text:sub(1, cut - 1) or text
+end
+
+function M.chip_colour(account, role_of, fallback)
+  return account.colour and role_of(account.colour) or fallback
 end
 
 function M.result(stdout)
@@ -218,7 +241,10 @@ function M.tag_tree(node, accounts_by_session, tag_of)
       local name = id and accounts_by_session[id]
       if name then
         local near = spans[1] and spans[1].style
-        chip_into(spans, tag_of(name, near))
+        local chip = tag_of(name, near)
+        if chip then
+          chip_into(spans, chip)
+        end
       end
     end
   end

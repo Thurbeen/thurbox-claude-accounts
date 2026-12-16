@@ -99,10 +99,42 @@ bar turns amber at 70% used and red at 90% used. The line ends with how many
 sessions run on the account. A logged-out account says so, and `enter` on it shows how to log in.
 The title counts the accounts and how many are low.
 
-Every session row in the session list carries a `◆<account>` chip, coloured
-like that account's tighter window, or red when it is logged out. A row gets
-the chip when its node carries the session's id with the class
+## The session list
+
+A session on the default account shows nothing extra. A session on any other
+account ends its row with a marker of `◆` and a label of at most 4 characters.
+
+```text
+○ alpha  idle · hook (claude) …        default: no marker
+○ beta  idle · hook (claud… ◆wk        label set in the config
+○ gamma  idle · hook (cla… ◆cap        derived: client-acme-production
+```
+
+The label is the account's `label` from the config, else the initials of a
+hyphenated name (`client-acme-production` is `cap`), else the name. Every label
+is cut to 4 characters. The marker is coloured like that account's tighter
+quota window, or red when it is logged out. The pane shows the full account
+names, and its header reads `runs on <account> ◆<label>`.
+
+A row gets the marker when its node carries the session's id with the class
 `session-row`, or when all its spans carry that id.
+
+### Config
+
+An optional file, `$XDG_CONFIG_HOME/thurbox-claude-accounts/config.toml`
+(`~/.config/thurbox-claude-accounts/config.toml`), read by the helper at each
+`list`. A missing or broken file means no overrides.
+
+```toml
+[accounts.work]
+label = "wk"
+colour = "accent"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `label` | The marker's text, cut to 4 characters |
+| `colour` | A thurbox theme role (`accent`, `accent_bright`, `status_done`, `branch_name`, …). An unknown role, or none, keeps the quota colour. The default account has no marker, so its entry is unused |
 
 ## Moving a session
 
@@ -181,6 +213,7 @@ them.
 | Token for the quota | `<config dir>/.credentials.json` | `claudeAiOauth.accessToken`, `claudeAiOauth.expiresAt` (ms) |
 | Usage | `GET https://api.anthropic.com/api/oauth/usage` | `five_hour` and `seven_day`, each `{ utilization, resets_at }` |
 | Preferred account | `$XDG_STATE_HOME/thurbox-claude-accounts/preferred` | one account name |
+| Account display | `$XDG_CONFIG_HOME/thurbox-claude-accounts/config.toml` | `[accounts.<name>]` with `label` and `colour`, both strings |
 | Fleet | `fleet list tasks --json`, `fleet get task` | Fleet's JSON |
 | thurbox | `thurbox.sessions`, `thurbox.repos`, `store.selected` | thurbox API 6 |
 | Environment | `CLAUDE_ACCOUNTS_MOVE_TIMEOUT` | seconds, default 180 |
@@ -191,6 +224,7 @@ them.
 | --- | --- | --- |
 | Account list | `store.accounts.claude` | `{ { name = "default", home = "/home/you/.claude" }, { name = "<name>", home = "<config dir>" }, … }`, default first, refreshed at each read. Other keys of `store.accounts` are kept |
 | Fleet harnesses | `<Fleet config dir>/harnesses/claude-<name>.toml`, `claude-default.toml` | Fleet harness profiles, first line `# thurbox-claude-accounts account=<name> dir=<dir>` |
+| Session list | the `decorates = "sessions"` hook | `◆<label>` at the end of each row of a session on a non-default account; nothing on the default account |
 | Task labels | `claude-accounts.thurbox.dev/moved-from`, `claude-accounts.thurbox.dev/moved-to` | Task names |
 | Task environment | `CLAUDE_ACCOUNTS_RESUME` | a conversation id, set on a moved Task |
 | Palette actions | `claudeaccounts.toggle`, `claudeaccounts.new_on_preferred`, `claudeaccounts.add_open`, `claudeaccounts.refresh_open` | no arguments |
@@ -203,7 +237,7 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 
 | Verb | Output |
 | --- | --- |
-| `list` | per account: `account`, name, config dir, harness, preferred (`1`/`0`), logged in (`yes`/`no`/`?`), login expiry, plan, 5-hour % left, weekly % left, 5-hour reset, weekly reset. Unknown is `?` or `-` |
+| `list` | per account: `account`, name, config dir, harness, preferred (`1`/`0`), logged in (`yes`/`no`/`?`), login expiry, plan, 5-hour % left, weekly % left, 5-hour reset, weekly reset, label, colour. Unknown is `?` or `-` |
 | `add <name>` | `ok added <name>` |
 | `sync` | `ok synced` |
 | `prefer <name>` | `ok preferred <name>` |
@@ -221,7 +255,8 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 | `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against a fake `claude`, a fake `fleet` and a local usage server |
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
 | `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
-| `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, session chips, a move, a new account |
+| `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, a move, a new account |
+| `tests/e2e/session_list.sh` | The account marker on each row of the session list, with a configured and a derived label |
 | `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
 | `tests/version.sh <tag>` | `mod.toml` at that tag says `version = "<tag>"`. The Release workflow runs it on every `v*` tag |
 | `tests/no-captures.sh` | No capture, screenshot or video is committed: pictures ship as release assets |

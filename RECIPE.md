@@ -8,8 +8,9 @@ with its conversation.
 
 A float, not a slot: `Alt+A` or the palette's **Claude accounts: open** shows
 one line per account with its plan, the 5-hour and weekly quota left as bars,
-and how many sessions run on it. A ★ marks the preferred account. Every row in
-the session list gets a `◆<account>` chip. The float never shows an email
+and how many sessions run on it. A ★ marks the preferred account. A session on
+a non-default account gets a `◆<label>` chip in the session list,
+and the default account gets none. The float never shows an email
 address.
 
 ## Interface

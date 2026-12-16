@@ -23,6 +23,7 @@ gate:
       - tests/e2e/move_session.sh
       - tests/e2e/new_session.sh
       - tests/e2e/pane.sh
+      - tests/e2e/session_list.sh
     instructions: >-
       Needs tmux, python3, git, and `thurbox`, `thurbox-cli`, `fleet`,
       `runtime-mux` and `workspace-git` on PATH (or THURBOX_BIN / FLEET_BIN naming their

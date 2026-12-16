@@ -52,6 +52,16 @@ local function selected_session()
   return nil
 end
 
+local function session_label(session)
+  local name = session and model.account_of(accounts(), session.agent)
+  for _, account in ipairs(accounts()) do
+    if account.name == name and name ~= "default" then
+      return model.label(name, account.alias)
+    end
+  end
+  return nil
+end
+
 local function say(text, level, command_line)
   state.note = { text = text, level = level or "info", command = command_line }
 end
@@ -398,6 +408,7 @@ local function render(ctx)
     selected = c.index,
     session = session,
     session_account = session and model.account_of(accounts(), session.agent),
+    session_label = session_label(session),
     sessions_by = sessions_by,
     now = thurbox.taken_at_ms,
     picking = state.picking,
