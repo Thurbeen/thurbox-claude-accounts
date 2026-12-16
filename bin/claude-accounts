@@ -86,7 +86,8 @@ def account_config(name):
 
 def config_text(entry, key):
     value = entry.get(key)
-    return clean(value) if isinstance(value, str) else "-"
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", value).strip() if isinstance(value, str) else ""
+    return text or "-"
 
 
 def toml_str(value):

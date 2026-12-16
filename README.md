@@ -102,8 +102,7 @@ The title counts the accounts and how many are low.
 ## The session list
 
 A session on the default account shows nothing extra. A session on any other
-account ends its row with a marker of at most 5 cells: `◆` and a label of at
-most 4 characters.
+account ends its row with a marker of `◆` and a label of at most 4 characters.
 
 ```text
 ○ alpha  idle · hook (claude) …        default: no marker
@@ -115,7 +114,9 @@ The label is the account's `label` from the config, else the initials of a
 hyphenated name (`client-acme-production` is `cap`), else the name. Every label
 is cut to 4 characters. The marker is coloured like that account's tighter
 quota window, or red when it is logged out. The pane shows the full account
-names, and its header reads `runs on <account> ◆<label>`. A row gets the marker when its node carries the session's id with the class
+names, and its header reads `runs on <account> ◆<label>`.
+
+A row gets the marker when its node carries the session's id with the class
 `session-row`, or when all its spans carry that id.
 
 ### Config
@@ -133,7 +134,7 @@ colour = "accent"
 | Key | Meaning |
 | --- | --- |
 | `label` | The marker's text, cut to 4 characters |
-| `colour` | A thurbox theme role (`accent`, `accent_bright`, `status_done`, `branch_name`, …). An unknown role, or none, keeps the quota colour |
+| `colour` | A thurbox theme role (`accent`, `accent_bright`, `status_done`, `branch_name`, …). An unknown role, or none, keeps the quota colour. The default account has no marker, so its entry is unused |
 
 ## Moving a session
 

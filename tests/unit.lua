@@ -214,8 +214,20 @@ check(
     eq(model.label("work", "workstation"), "work", "an alias is cut to 4")
     eq(model.label("work", "é€ü☃x"), "é€ü☃", "an alias is cut by characters")
     eq(model.label("work", ""), "work", "an empty alias is no alias")
+    eq(model.label("work", "  "), "work", "a blank alias is no alias")
+    eq(model.label("work", " wk "), "wk", "an alias is trimmed")
   end
 )
+
+check("a configured colour that names a role wins, an unknown one keeps the fallback", function()
+  local roles = { accent = "ACCENT" }
+  local function role_of(name)
+    return roles[name]
+  end
+  eq(model.chip_colour({ colour = "accent" }, role_of, "tone"), "ACCENT", "known role")
+  eq(model.chip_colour({ colour = "nope" }, role_of, "tone"), "tone", "unknown role")
+  eq(model.chip_colour({}, role_of, "tone"), "tone", "no colour")
+end)
 
 check("parse reads the alias and colour columns", function()
   local accounts = assert(

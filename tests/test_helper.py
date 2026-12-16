@@ -202,6 +202,12 @@ class AccountConfig(Sandbox):
             self.write_config(text)
             self.assertEqual(self.listed()["work"][12:14], ["-", "-"], text)
 
+    def test_a_blank_label_or_one_with_control_characters_is_cleaned(self):
+        self.run_helper("add", "work")
+        self.write_config('[accounts.work]\nlabel = "  "\ncolour = "\\u001bx"\n')
+        self.assertEqual(self.listed()["work"][12], "-")
+        self.assertEqual(self.listed()["work"][13], "x")
+
     def test_a_tab_or_newline_in_the_config_cannot_split_a_row(self):
         self.run_helper("add", "work")
         self.write_config('[accounts.work]\nlabel = "a\\tb\\nc"\n')

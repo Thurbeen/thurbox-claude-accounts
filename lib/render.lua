@@ -185,15 +185,12 @@ function M.pane(view, ctx)
 end
 
 function M.chip_colour(account)
-  local configured = account.colour and theme.role(account.colour)
-  if configured then
-    return configured
-  end
   local tight = account.session
   if account.week and (not tight or account.week < tight) then
     tight = account.week
   end
-  return account.logged == "no" and theme.bad or looks.tone(tight)
+  local tone = account.logged == "no" and theme.bad or looks.tone(tight)
+  return model.chip_colour(account, theme.role, tone)
 end
 
 function M.tag_rows(tree, accounts)

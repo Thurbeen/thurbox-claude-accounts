@@ -62,9 +62,14 @@ local function initials(name)
 end
 
 function M.label(name, alias)
+  alias = alias and alias:match("^%s*(.-)%s*$")
   local text = known(alias) or (name:find("-", 1, true) and initials(name)) or name
   local cut = utf8.offset(text, LABEL_CELLS + 1)
   return cut and text:sub(1, cut - 1) or text
+end
+
+function M.chip_colour(account, role_of, fallback)
+  return account.colour and role_of(account.colour) or fallback
 end
 
 function M.result(stdout)
