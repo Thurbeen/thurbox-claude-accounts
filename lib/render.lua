@@ -67,29 +67,32 @@ end
 
 local function hints(view)
   if view.confirm then
-    return { { "enter", "confirm" }, { "esc", "cancel" } }
+    return { { "enter", "confirm", "confirm" }, { "esc", "cancel", "cancel" } }
   end
   if view.picking then
-    return { { "←→↑↓", "target" }, { "enter", "move here" }, { "esc", "cancel" } }
+    return { { "←→↑↓", "target" }, { "enter", "move here" }, { "esc", "cancel", "cancel" } }
   end
   if view.mode == "add" then
-    return { { "enter", "add" }, { "esc", "cancel" } }
+    return { { "enter", "add", "confirm" }, { "esc", "cancel", "cancel" } }
   end
   return {
-    { "enter", "new session" },
-    { "m", "move" },
-    { "p", "prefer" },
-    { "a", "add" },
-    { "x", "remove" },
-    { "r", "refresh" },
+    { "enter", "new session", "new_session" },
+    { "m", "move", "move" },
+    { "p", "prefer", "prefer" },
+    { "a", "add", "add" },
+    { "x", "remove", "remove" },
+    { "r", "refresh", "refresh" },
   }
 end
 
 local function hint_line(view)
   local spans = {}
   for _, pair in ipairs(hints(view)) do
-    spans[#spans + 1] = { text = " " .. pair[1], style = { fg = theme.hint } }
-    spans[#spans + 1] = { text = " " .. pair[2] .. " ", style = { fg = theme.muted } }
+    local id = pair[3] and "do:" .. pair[3]
+    local role = id and "button"
+    spans[#spans + 1] = { text = " " .. pair[1], style = { fg = theme.hint }, id = id, role = role }
+    spans[#spans + 1] =
+      { text = " " .. pair[2] .. " ", style = { fg = theme.muted }, id = id, role = role }
   end
   return spans
 end
@@ -118,8 +121,37 @@ local function add_spans(view, label)
   return { { text = "   " .. label, style = { fg = lit and theme.accent or theme.muted } } }
 end
 
+local function can_take_session(view, account)
+  return view.session_account
+    and account.name ~= view.session_account
+    and account.logged ~= "no"
+    and not view.job
+end
+
 local function target_ok(view, account)
-  return not view.picking or (account.name ~= view.session_account and account.logged ~= "no")
+  return not view.picking or can_take_session(view, account)
+end
+
+local function wrapped(text, width)
+  local out, current = {}, ""
+  for word in text:gmatch("%S+") do
+    if current ~= "" and widgets.len(current) + widgets.len(word) + 1 > width then
+      out[#out + 1], current = current, word
+    else
+      current = current == "" and word or current .. " " .. word
+    end
+  end
+  out[#out + 1] = current
+  return out
+end
+
+local function notes_of(view)
+  if view.confirm then
+    return view.confirm.notes or {}
+  elseif view.job or view.error or not view.note then
+    return {}
+  end
+  return view.note.notes or {}
 end
 
 function M.pane(view, ctx)
@@ -165,6 +197,14 @@ function M.pane(view, ctx)
       text = n > 0 and ("  " .. n .. (n == 1 and " session" or " sessions")) or "",
       style = { fg = theme.muted },
     }
+    if can_take_session(view, account) and not view.confirm then
+      spans[#spans + 1] = {
+        text = "  → move here",
+        style = { fg = theme.accent },
+        id = "move:" .. account.name,
+        role = "button",
+      }
+    end
     children[#children + 1] = line(spans, {
       id = "acct:" .. account.name,
       role = "row",
@@ -174,8 +214,29 @@ function M.pane(view, ctx)
   end
   children[#children + 1] =
     line(add_spans(view, "+ add account…"), { id = "acct:+", role = "row" })
+  for _, move in ipairs(view.unfinished or {}) do
+    local text = move.waiting
+        and (" ⚠ %s waits on %s: answer Claude in it, then click here or press f"):format(
+          move.task,
+          move.to
+        )
+      or (" ⚠ the move of %s to %s stopped: click here or press f to finish it"):format(
+        move.task,
+        move.to
+      )
+    children[#children + 1] = line(
+      { { text = text, style = { fg = theme.warn, bold = true } } },
+      { id = "finish:" .. move.task, role = "button" }
+    )
+  end
   children[#children + 1] = line({})
   children[#children + 1] = line(strip(view))
+  for _, note in ipairs(notes_of(view)) do
+    for index, text in ipairs(wrapped(note, cols - 8)) do
+      children[#children + 1] =
+        line({ { text = (index == 1 and " · " or "   ") .. text, style = { fg = theme.warn } } })
+    end
+  end
   if view.note and view.note.command and not (view.confirm or view.job or view.error) then
     children[#children + 1] =
       line({ { text = "   " .. view.note.command, style = { fg = theme.accent, bold = true } } })

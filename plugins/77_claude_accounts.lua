@@ -11,7 +11,7 @@ local MOVE_TIMEOUT = 600
 local CLOSED_TTL = 300
 local COLS = 96
 
-local held = { runs = nil, accounts = nil, error = nil }
+local held = { runs = nil, accounts = nil, error = nil, unfinished = {} }
 local job_serial = 0
 
 local function helper()
@@ -62,8 +62,8 @@ local function session_label(session)
   return nil
 end
 
-local function say(text, level, command_line)
-  state.note = { text = text, level = level or "info", command = command_line }
+local function say(text, level, command_line, notes)
+  state.note = { text = text, level = level or "info", command = command_line, notes = notes }
 end
 
 local function login_command(account)
@@ -84,11 +84,14 @@ local DONE = {
     return "removed " .. f[1] .. "; its directory stays"
   end,
   moved = function(f)
+    if f[1] == f[2] then
+      return ("moved: %s now runs on %s"):format(f[1], f[3])
+    end
     return ("moved: %s now runs on %s as %s"):format(f[1], f[3], f[2])
   end,
 }
 
-local function start_job(label, args, fleet)
+local function start_job(label, args, about)
   job_serial = job_serial + 1
   local words = { helper() }
   for _, arg in ipairs(args) do
@@ -98,7 +101,7 @@ local function start_job(label, args, fleet)
     key = "job:" .. job_serial,
     cmd = table.concat(words, " "),
     label = label,
-    fleet = fleet,
+    about = about,
     timeout = args[1] == "move" and MOVE_TIMEOUT or 60,
   }
   say(label .. "…")
@@ -117,6 +120,7 @@ local function read_list()
   if not got or got.state == "pending" then
     return
   end
+  held.unfinished = model.unfinished(got.stdout)
   local parsed, err = model.parse(got.stdout)
   if parsed then
     held.accounts, held.error = parsed, nil
@@ -141,13 +145,26 @@ local function poll_job()
   end
   state.job = nil
   run_forget(job.key)
-  if result.ok and result.verb == "moved" and job.fleet then
-    store.focus_session = job.fleet .. ":" .. result.fields[2]
+  if result.ok and result.verb == "checked" then
+    local about = job.about
+    state.note = nil
+    state.confirm = {
+      kind = "move",
+      account = about.account,
+      task = about.task,
+      fleet = about.fleet,
+      notes = result.notes,
+      text = model.move_question(about.name, about.from, about.account, result.fields[4]),
+    }
+    return
+  end
+  if result.ok and result.verb == "moved" and job.about then
+    store.focus_session = job.about.fleet .. ":" .. result.fields[2]
   end
   if result.ok then
     local done = DONE[result.verb]
     if done then
-      say(done(result.fields), "ok")
+      say(done(result.fields), "ok", nil, result.notes)
     else
       say(result.verb, "ok")
     end
@@ -200,17 +217,31 @@ local function ask_move(account)
     say(session.name .. " already runs on " .. account.name, "bad")
     return
   end
-  state.confirm = {
-    kind = "move",
-    account = account.name,
-    task = model.task_of(session.id),
-    fleet = session.id:match("^([^:]+):"),
-    text = ("Move %s from %s to %s? The original is paused, not deleted."):format(
-      session.name,
-      from,
-      account.name
-    ),
-  }
+  local task = model.task_of(session.id)
+  start_job(
+    "checking " .. session.name .. " and " .. account.name,
+    { "check", task, account.name },
+    {
+      account = account.name,
+      name = session.name,
+      from = from,
+      task = task,
+      fleet = session.id:match("^([^:]+):"),
+    }
+  )
+end
+
+local function finish_move(task)
+  local fleet = ((thurbox.sessions or {})[1] or {}).id
+  for _, move in ipairs(held.unfinished) do
+    if move.task == task and not state.job then
+      start_job(
+        "finishing the move of " .. task .. " to " .. move.to,
+        { "move", task, move.to },
+        fleet and { fleet = fleet:match("^([^:]+):") }
+      )
+    end
+  end
 end
 
 local function ask_remove(account)
@@ -238,7 +269,7 @@ local function confirmed()
     start_job(
       "moving " .. ask.task .. " to " .. ask.account,
       { "move", ask.task, ask.account },
-      ask.fleet
+      { fleet = ask.fleet }
     )
   else
     start_job("removing " .. ask.account, { "remove", ask.account })
@@ -312,6 +343,12 @@ local ACTIONS = {
     refresh()
     say("refreshing…")
   end,
+  ["claudeaccounts.finish"] = function()
+    local move = held.unfinished[1]
+    if move then
+      finish_move(move.task)
+    end
+  end,
   ["claudeaccounts.close"] = function()
     if state.picking then
       state.picking = nil
@@ -336,22 +373,31 @@ local KEYS = {
   a = "claudeaccounts.add",
   x = "claudeaccounts.remove",
   r = "claudeaccounts.refresh",
+  f = "claudeaccounts.finish",
   esc = "claudeaccounts.close",
   q = "claudeaccounts.close",
 }
 
-local function ask_runs()
-  local refreshing = state.refresh
-  state.refresh = nil
-  run(LIST_KEY, helper() .. " list", {
-    machine = "local",
-    ttl = state.open and LIST_TTL or CLOSED_TTL,
-    timeout = 60,
-    refresh = refreshing or nil,
-  })
+local function list_is_due()
+  local ttl = state.open and LIST_TTL or CLOSED_TTL
+  return state.refresh or not held.asked_ms or thurbox.taken_at_ms - held.asked_ms >= ttl * 1000
+end
+
+local function ask_only_when_due()
+  if list_is_due() then
+    run(LIST_KEY, helper() .. " list", {
+      machine = "local",
+      ttl = state.open and LIST_TTL or CLOSED_TTL,
+      timeout = 60,
+      refresh = state.refresh or nil,
+    })
+    state.refresh, held.asked_ms = nil, thurbox.taken_at_ms
+  end
   local job = state.job
-  if job then
+  if job and not job.asked then
     run(job.key, job.cmd, { machine = "local", ttl = 86400, timeout = job.timeout })
+    job.asked = true
+    state.job = job
   end
 end
 
@@ -365,7 +411,7 @@ end
 local function render(ctx)
   local granted = (thurbox.granted or {}).run
   if granted then
-    ask_runs()
+    ask_only_when_due()
     read_list()
     poll_job()
     start_waiting_session()
@@ -414,6 +460,7 @@ local function render(ctx)
     picking = state.picking,
     confirm = state.confirm,
     mode = state.mode,
+    unfinished = held.unfinished,
     field_value = state.field and state.field.value,
     job = state.job,
     error = held.error,
@@ -423,24 +470,50 @@ local function render(ctx)
   return render_look.pane(view, ctx)
 end
 
+local function accept()
+  if state.confirm then
+    confirmed()
+  elseif state.mode and add_named((state.field or textinput.new("")).value) then
+    state.mode, state.field = nil, nil
+  end
+end
+
+local function cancel()
+  if state.confirm then
+    state.confirm = nil
+  elseif state.mode then
+    state.mode, state.field = nil, nil
+  else
+    state.picking = nil
+  end
+end
+
+local function press(button)
+  if button == "confirm" then
+    accept()
+  elseif button == "cancel" then
+    cancel()
+  elseif not state.confirm and not state.mode and not state.job then
+    ACTIONS["claudeaccounts." .. button]()
+  end
+end
+
 local function on_mode_key(key)
   if state.confirm then
     if key.key == "enter" or key.char == "y" then
-      confirmed()
+      accept()
     elseif key.key == "esc" or key.char == "n" then
-      state.confirm = nil
+      cancel()
     end
     return true
   end
   if key.key == "esc" then
-    state.mode, state.field = nil, nil
+    cancel()
     return true
   end
   local field = state.field or textinput.new("")
   if key.key == "enter" then
-    if add_named(field.value) then
-      state.mode, state.field = nil, nil
-    end
+    accept()
     return true
   end
   if textinput.key(field, key) then
@@ -481,6 +554,7 @@ return {
     { key = "a", action = "claudeaccounts.add", desc = "add" },
     { key = "x", action = "claudeaccounts.remove", desc = "remove" },
     { key = "r", action = "claudeaccounts.refresh", desc = "refresh" },
+    { key = "f", action = "claudeaccounts.finish", desc = "finish an interrupted move" },
   },
   commands = {
     { action = "claudeaccounts.toggle", desc = "Claude accounts: open" },
@@ -554,14 +628,27 @@ return {
     if not state.open then
       return false
     end
-    local name = (hit.id or ""):match("^acct:(.+)$")
-    if name and not state.mode and not state.confirm then
+    local kind, name = (hit.id or ""):match("^(%l+):(.+)$")
+    if kind == "do" then
+      press(name)
+      return true
+    end
+    if not name or state.mode or state.confirm or state.job then
+      return true
+    end
+    if kind == "finish" then
+      finish_move(name)
+    elseif kind == "move" then
+      cursor():select_by_id("acct:" .. name)
+      state.picking = nil
+      ask_move(selected_account())
+    elseif kind == "acct" then
       cursor():select_by_id(hit.id)
       if name == "+" then
         state.mode, state.field = "add", textinput.new("")
         return true
       end
-      if hit.clicks == 2 then
+      if hit.clicks == 2 or state.picking then
         ACTIONS["claudeaccounts.new_session"]()
       end
     end

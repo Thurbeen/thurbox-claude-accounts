@@ -11,4 +11,12 @@ ln -s "$HERE" "$ROOT/thurbox-claude-accounts"
 
 "$HERE/tests/no-captures.sh"
 LUA_PATH="$ROOT/?.lua" "$LUA" "$HERE/tests/unit.lua"
-python3 -m unittest discover -s "$HERE/tests" -p 'test_*.py' 2>&1 | tail -3
+cd "$HERE/tests"
+export PYTHONDONTWRITEBYTECODE=1
+list_tests='import unittest
+def walk(s):
+    for t in s:
+        yield from walk(t) if isinstance(t, unittest.TestSuite) else [t.id()]
+print(*walk(unittest.defaultTestLoader.loadTestsFromName("test_helper")), sep="\n")'
+python3 -c "$list_tests" |
+  xargs -P 4 -I{} sh -c 'out=$(python3 -m unittest "$1" 2>&1) || { echo "$out"; exit 1; }; echo "ok $1"' _ {}

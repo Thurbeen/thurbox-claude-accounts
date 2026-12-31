@@ -72,11 +72,36 @@ function M.chip_colour(account, role_of, fallback)
   return account.colour and role_of(account.colour) or fallback
 end
 
-function M.result(stdout)
+function M.unfinished(stdout)
+  local moves = {}
   for line in lines(stdout) do
     local f = split(line)
-    if f[1] == "ok" then
-      return { ok = true, verb = f[2], fields = { table.unpack(f, 3) } }
+    if f[1] == "unfinished" then
+      moves[#moves + 1] = { task = f[2], from = f[3], to = f[4], waiting = f[5] == "waiting" }
+    end
+  end
+  return moves
+end
+
+function M.move_question(session, from, to, kind)
+  if kind == "undo" then
+    return ("Bring %s back to %s?"):format(session, to)
+  elseif kind == "finish" then
+    return ("Finish the move of %s to %s?"):format(session, to)
+  elseif kind == "same" then
+    return ("Move %s from %s to %s? It keeps its name and conversation."):format(session, from, to)
+  end
+  return ("Move %s from %s to %s? The original is paused, not deleted."):format(session, from, to)
+end
+
+function M.result(stdout)
+  local notes = {}
+  for line in lines(stdout) do
+    local f = split(line)
+    if f[1] == "note" then
+      notes[#notes + 1] = f[2]
+    elseif f[1] == "ok" then
+      return { ok = true, verb = f[2], fields = { table.unpack(f, 3) }, notes = notes }
     elseif f[1] == "error" then
       return { ok = false, message = f[2] or "failed" }
     end

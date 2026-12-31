@@ -18,8 +18,9 @@ float, so it needs no layout slot. `Alt+A` opens it, and so does
 
 Requirements:
 
-- thurbox 3.42.1 or later, with Fleet. From 3.42.1, Fleet reads a profile
-  written while it runs, so a new account starts sessions with no restart.
+- thurbox 3.43.0 or later, with Fleet. A move needs its
+  `spec.resumeConversation`. Fleet reads a profile written while it runs, so a
+  new account starts sessions with no restart.
 - `python3` on PATH. The helper `bin/claude-accounts` uses only its standard
   library.
 - `sh` on PATH. A session's agent starts through it.
@@ -80,12 +81,16 @@ case.
 | --- | --- | --- |
 | `j` / `k`, `↓` / `↑` | wheel, click | select an account |
 | `enter` | double-click | start a session on the account, in the selected session's repository; on **+ add account…**, add one |
-| `m` | | move the selected session: pick the target account, then `enter` (asks first) |
+| `m`, account, `enter` | **→ move here** on the account's row | move the selected session to the account (asks once) |
 | `p` | | prefer the account; **new session on the preferred account** in the palette uses it |
 | `a` | | add an account by name |
 | `x` | | remove the account's Fleet profile (asks first); its directory stays. Refused while a Task runs on the account |
 | `r` | | read the accounts again |
+| `f` | click on the ⚠ line | finish a move that was interrupted, or check one that waits for an answer |
 | `esc` / `q` | click outside | close |
+
+The key hints at the bottom, and **confirm** and **cancel** under a question,
+are buttons.
 
 A new account is logged out, and Fleet holds every session of a logged-out
 account until its login check passes. So `enter` on a logged-out account
@@ -138,55 +143,96 @@ colour = "accent"
 
 ## Moving a session
 
-`m` opens **Move <session> from <account> to…**. Accounts the session cannot
-move to are dimmed, and the cursor starts on the first one it can. `enter`
-asks to confirm, `esc` cancels. The move keeps the
-original until the moved session is confirmed:
+Select the session in thurbox, open the pane, and click **→ move here** on an
+account's row. The pane checks the move, says what will change, and asks once.
 
-1. Refuse unless the session runs on this machine, has a conversation, is
-   not moved already, and is idle or paused.
-2. Copy `projects/<project>/<conversation>.jsonl`, and the conversation's
-   directory beside it, from the old account to the new one. Nothing is
-   moved or deleted. A different file already at the target stops the move.
-3. Create a Task `<task>-<account>` on the account's harness. It keeps the
-   original's spec (model, environment, keep-alive, idle pause) except the
-   brief. It uses the original's directories as `file://` workspaces and has
-   `CLAUDE_ACCOUNTS_RESUME=<conversation>` in its environment.
-4. Wait until Fleet reports that Task on the same conversation, with an
-   agent state.
-5. Check that the original's transcript did not change since the copy.
-6. Only then label the original
-   `claude-accounts.thurbox.dev/moved-to=<new task>`, rename it
-   `<name> (moved)` and pause it.
+```text
+all workspaces file://  ──▶ same name:  save ▶ delete ▶ create on the account ▶ confirm
+                                          └────────── on failure ─────────▶ create on the old account
+a worktree Fleet made   ──▶ new Task <task>-<account> ▶ confirm ▶ pause the original
+```
 
-What happens when a step fails:
+The pane chooses; you do not need to know which one applies. Deleting a Task
+releases a worktree that Fleet made, so only a session with nothing but
+`file://` workspaces can keep its name. A Task that a CronTask, a Workflow or
+a chat thread owns also gets a new Task.
 
-| Failure | Result |
+A move is refused, with nothing changed, unless the session runs on this
+machine, reported a conversation, and is idle with no background command, or
+paused. The target account must be logged in.
+
+Both moves copy these to the target account, and delete nothing from the old
+one:
+
+- the transcript `projects/<project>/<conversation>.jsonl` and the directory
+  beside it. A shorter copy that the transcript continues is brought up to
+  date. Any other file at that path stops the move.
+- `session-env/<conversation>` and `file-history/<conversation>`.
+- the project's memory, `projects/<project>/memory`. When both accounts have a
+  file and they differ, the newer one wins. `MEMORY.md` gets the lines of both.
+  The text it replaces is kept in
+  `$XDG_STATE_HOME/thurbox-claude-accounts/memory-backup/`.
+
+### When the session keeps its name
+
+`fleet send <name>` and the children reach the moved session as before. It
+keeps its labels, brief, amendments, model, environment and subscriptions, and
+Fleet starts it on the conversation with `spec.resumeConversation`. The Task
+itself is a new one, with a new uid. This is what changes:
+
+| What | After the move |
 | --- | --- |
-| The new Task never reports the conversation (180 s) | The helper deletes the Task it created and leaves the original as it was. Fleet never removes a `file://` directory. The copied transcript stays in the target account. |
-| The new Task reported the conversation but no agent state yet | Both stay. Run the move again to finish it. |
-| The original's transcript changed during the move | Both stay, and the original is not labelled or paused. Delete the new Task and move again, or keep both. |
-| The original cannot be paused | The error says so. Pause it before you type in the moved session. Running the move again finishes it. |
+| The brief | Fleet sends it again. A notice tells the session that it is the same work. |
+| Messages not delivered yet | Sent to the new Task, each with its sender. |
+| Children | They name the old uid, and Fleet never changes that. Fleet stops relaying their Questions, Artifacts and results to this session, and shows their Questions and results to you. The session gets a Board notice of each child's events instead, for at most 16 subscriptions. It is told which children are not covered. |
+| A child that moves later | Names its parent's new uid, so Fleet relays from it again. |
+| Declared changes, open Questions, a recorded result | They stay with the archived Task. The session is told to declare or record them again. |
 
-A rerun finds the move's Task by its `claude-accounts.thurbox.dev/moved-from`
-label, copies nothing again, and continues from step 4.
+A complete remedy for the children needs Fleet: a way to change a child's
+`gateway.fleet.dev/parent-uid`, or to move a Task to another harness without a
+new uid.
+
+### Confirming
+
+The move is confirmed when the session's agent reports either:
+
+- the same conversation, or
+- another conversation whose transcript holds the original's last message,
+  named in `forkedFrom`. Between accounts of different organizations, Claude
+  copies the conversation to a new id and cannot use the earlier thinking.
+
+Any other conversation is a failure, however healthy the session looks.
+
+When the target account does not trust the folder, Claude asks and Fleet does
+not answer. The pane says so before the move. After it, the session waits: open
+it and answer. The ⚠ line goes away once the session reports. To give up, move
+the session back to its old account.
+
+### When a step fails
+
+| Failure | Same name | New Task |
+| --- | --- | --- |
+| Before anything is deleted | Nothing changed | Nothing changed |
+| Fleet refuses the new Task, or the session does not continue the conversation (180 s) | The Task is created again on the old account, with its brief and messages | The new Task is deleted, and the original is as it was |
+| The move is killed, or Fleet does not release the Task | The Task is saved in `moves/<task>.json`. The pane shows a ⚠ line: click it to finish, or run `move <task> <old account>` to undo | Run the move again |
+| The original's transcript changes during the move | Checked again after the session stopped | Both stay, and the original is not paused. Delete the new Task and move again, or keep both |
+| The original cannot be paused | Does not apply | The error says so. Pause it before you type in the moved session |
 
 ### Limits of a move
 
-- **The original is never deleted.** A worktree session's directory belongs
-  to the original Task, and deleting that Task would release the worktree
-  that the moved session works in. Delete the original only after the moved
-  session's work is merged or no longer needed.
-- Do not wake the original after a move. Two agents would then work in one
-  directory.
+- **An original in a worktree is never deleted.** Deleting it would release
+  the worktree that the moved session works in. Delete it only after that work
+  is merged or no longer needed. Do not wake it after a move: two agents would
+  then work in one directory.
+- A new Task `<task>-<account>` does not carry the brief.
 - Only sessions on this machine move. A session on a remote place needs the
   account's directory and profile on that place.
-- The moved session resumes the conversation, not the agent's process: a
-  running tool call or a background task does not move.
-- After `fleet restart --fresh`, the moved session resumes the copied
-  conversation again, because its environment still names it.
-- A session started on another harness (`codex`, …) is not a Claude account
-  and does not move.
+- The conversation moves, not the agent's process.
+- Before it deletes a Task, the helper has Fleet accept the new one under the
+  name `move-check-<uid>`, never started, and deletes it. It shows in
+  `fleet archive list`.
+- A session on another harness (`codex`, …) is not a Claude account and does
+  not move.
 
 ## Limits
 
@@ -214,7 +260,8 @@ them.
 | Usage | `GET https://api.anthropic.com/api/oauth/usage` | `five_hour` and `seven_day`, each `{ utilization, resets_at }` |
 | Preferred account | `$XDG_STATE_HOME/thurbox-claude-accounts/preferred` | one account name |
 | Account display | `$XDG_CONFIG_HOME/thurbox-claude-accounts/config.toml` | `[accounts.<name>]` with `label` and `colour`, both strings |
-| Fleet | `fleet list tasks --json`, `fleet get task` | Fleet's JSON |
+| Folder trust | `projects` in `~/.claude.json` or `<config dir>/.claude.json` | `hasTrustDialogAccepted` of the session's folder |
+| Fleet | `fleet list tasks --json`, `fleet get task`, `fleet get board fleet`, `fleet version --json` | Fleet's JSON |
 | thurbox | `thurbox.sessions`, `thurbox.repos`, `store.selected` | thurbox API 6 |
 | Environment | `CLAUDE_ACCOUNTS_MOVE_TIMEOUT` | seconds, default 180 |
 
@@ -226,11 +273,13 @@ them.
 | Fleet harnesses | `<Fleet config dir>/harnesses/claude-<name>.toml`, `claude-default.toml` | Fleet harness profiles, first line `# thurbox-claude-accounts account=<name> dir=<dir>` |
 | Session list | the `decorates = "sessions"` hook | `◆<label>` at the end of each row of a session on a non-default account; nothing on the default account |
 | Task labels | `claude-accounts.thurbox.dev/moved-from`, `claude-accounts.thurbox.dev/moved-to` | Task names |
-| Task environment | `CLAUDE_ACCOUNTS_RESUME` | a conversation id, set on a moved Task |
+| Task label | `claude-accounts.thurbox.dev/move` | `<old uid>.<account>`, on a Task made again under its name |
+| Task environment | `CLAUDE_ACCOUNTS_RESUME` | a conversation id, on Tasks that v0.1.2 and earlier moved; the profiles still read it |
+| Unfinished moves | `$XDG_STATE_HOME/thurbox-claude-accounts/moves/<task>.json` | the saved Task and the move's phase, mode 0600 |
 | Palette actions | `claudeaccounts.toggle`, `claudeaccounts.new_on_preferred`, `claudeaccounts.add_open`, `claudeaccounts.refresh_open` | no arguments |
 | Catalog action | `claudeaccounts.select` | `{ name = "<account>" }`, selects that account in the pane |
 | Key | `Alt+A` | opens the pane |
-| CLI | `bin/claude-accounts list\|add <name>\|sync\|prefer <name>\|remove <name>\|move <task> <account>` | tab-separated lines, below |
+| CLI | `bin/claude-accounts list\|add <name>\|sync\|prefer <name>\|remove <name>\|check <task> <account>\|move <task> <account>` | tab-separated lines, below |
 
 The CLI prints one line per result, fields separated by tabs. A refusal is
 `error<TAB><message>` with exit status 1.
@@ -242,7 +291,11 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 | `sync` | `ok synced` |
 | `prefer <name>` | `ok preferred <name>` |
 | `remove <name>` | `ok removed <name> <dir>` |
-| `move <task> <account>` | `ok moved <task> <new task> <account>` |
+| `check <task> <account>` | `note <text>` lines, then `ok checked <task> <new task> <account> <same\|new\|finish\|undo>`; changes nothing |
+| `move <task> <account>` | `note <text>` lines, then `ok moved <task> <new task> <account>` |
+
+`list` also prints `unfinished <task> <from> <to> <phase>` for each move that
+is not finished.
 
 Fleet picks up a written profile on its next sweep, within about a second,
 and holds a Task on that harness until then. The mod never restarts Fleet.
@@ -254,7 +307,8 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 | `selene . && stylua --check .` | The Lua is sound and stays in the mod sandbox |
 | `tests/run.sh` | The pure Lua model, under Lua 5.4, and the helper, against a fake `claude`, a fake `fleet` and a local usage server |
 | `tests/e2e/new_session.sh` | A session on an account added while Fleet runs, with real Fleet and runtime-mux |
-| `tests/e2e/move_session.sh` | A move with real Fleet and runtime-mux, under a throwaway HOME |
+| `tests/e2e/move_session.sh` | A move of a session in a worktree, with real Fleet and runtime-mux, under a throwaway HOME |
+| `tests/e2e/move_in_place.sh` | A move that keeps the name, with a brief, a child and undelivered messages; a copy between organizations; the rollback; an account that does not trust the folder |
 | `tests/e2e/pane.sh` | The pane in a real thurbox: keys, mouse, palette, a move, a new account |
 | `tests/e2e/session_list.sh` | The account marker on each row of the session list, with a configured and a derived label |
 | `tests/recipe.sh` | `mod.toml`'s `[agent]` and `RECIPE.md` follow thurbox's recipe contract |
@@ -265,16 +319,11 @@ and holds a Task on that harness until then. The mod never restarts Fleet.
 The end-to-end tests use a fake `claude` that reports to Fleet as Claude
 Code's hooks do, and mock accounts. They never read a real login.
 
-`tests/e2e/pane.sh` can fail on a busy machine with "a click on team did not
-select it", while CI passes. thurbox 3.42.6 collects a finished `run` only on
-a loop pass that brings no new `run` call (`serve_runs` in
-`crates/thurbox/src/coordinator/mod.rs`). The pane calls `run` on every
-render, as thurbox's interface README asks. After 500 ms with no input,
-thurbox paints on every pass, so a helper run that ends later than that
-shows only after the next key. On CI the helper answers in about 0.2 s. A
-machine running many agents takes 0.5 to 0.7 s. Nothing in the mod or the
-test causes it. Run the test on a quiet machine, or with a thurbox that polls
-finished runs on every pass.
+The pane calls `run` only when it needs a new answer, not on every render.
+thurbox collects a finished `run` only on a loop pass that brings no new `run`
+call (`serve_runs` in `crates/thurbox/src/coordinator/mod.rs`), and it keeps
+the answers. A pane that asks on every render can miss its answer until the
+next key, which happens on a busy machine.
 
 ### Releasing
 

@@ -78,9 +78,9 @@ stop_all() {
 trap stop_all EXIT INT TERM
 
 mock_login() {
-  local dir="$1" plan="$2"
+  local dir="$1" plan="$2" organization="${3:-org-1}"
   mkdir -p "$dir"
-  printf '{"loggedIn":true,"email":"mock@example.invalid","subscriptionType":"%s","loginExpiresAt":"2027-03-01T00:00:00Z"}\n' "$plan" >"$dir/fake-auth.json"
+  printf '{"loggedIn":true,"email":"mock@example.invalid","subscriptionType":"%s","loginExpiresAt":"2027-03-01T00:00:00Z","organization":"%s"}\n' "$plan" "$organization" >"$dir/fake-auth.json"
   printf '{"claudeAiOauth":{"accessToken":"mock-%s","expiresAt":4102444800000}}\n' "$(basename "$dir")" >"$dir/.credentials.json"
 }
 

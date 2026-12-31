@@ -22,6 +22,13 @@ wait_for() {
   done
   die "$what"
 }
+wait_gone() {
+  for _ in $(seq 75); do
+    capture | grep -E -- "$1" >/dev/null || return 0
+    sleep 0.2
+  done
+  die "$2"
+}
 never() { if capture | grep -E -- "$1" >/dev/null; then die "$2"; fi; }
 at() {
   capture | python3 -c '
@@ -129,21 +136,47 @@ send m
 wait_for 'Move fix-login from default to…' "m did not open the target picker"
 shot 04-pick
 send Enter
-wait_for 'Move fix-login from default to work\?' "enter on the target did not ask to confirm the move"
+wait_for 'Move fix-login from default to work\? It keeps its name' "enter on the target did not ask to confirm the move" 150
 never 'Move fix-login from default to work\?.*…' "the confirmation is cut off"
+wait_for 'work may not trust this folder' "the question does not mention the folder's trust"
 shot 05-confirm
 send y
 wait_for 'moving fix-login to work' "the move did not start" 50
-wait_for 'moved: fix-login now runs on work as fix-login-work' "the move did not finish" 600
-[ "$(task_field fix-login-work status.conversation)" = "$CONV" ] || die "fix-login-work did not resume $CONV"
-for _ in $(seq 50); do
-  "$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' && break
-  sleep 0.2
-done
-"$FLEET" get task fix-login | grep >/dev/null '"thurbox.dev/name": *"fix-login (moved)"' || die "the original is not named as moved"
+wait_for 'moved: fix-login now runs on work' "the move did not finish" 600
+[ "$(task_field fix-login status.conversation)" = "$CONV" ] || die "fix-login did not resume $CONV"
+[ "$(task_field fix-login spec.harness)" = claude-work ] || die "fix-login does not run on work"
 wait_for '▸ fix-login runs on work' "the moved session is not selected" 150
 wait_for 'fix-login .*◆work' "the moved session's row does not carry its new account" 150
 shot 06-moved
+
+log "by mouse alone: move here, then confirm"
+wait_task fix-login status.agentState idle "fix-login never went idle on work"
+click '→ move here'
+wait_for 'Move fix-login from work to default\?' "a click on move here did not ask to confirm" 150
+click 'esc cancel'
+sleep 0.5
+never 'Move fix-login from work to default\?' "a click on cancel did not cancel"
+click '→ move here'
+wait_for 'Move fix-login from work to default\?' "a second click on move here did not ask to confirm" 150
+click 'enter confirm'
+wait_for 'moved: fix-login now runs on default' "the move by mouse did not finish" 600
+[ "$(task_field fix-login status.conversation)" = "$CONV" ] || die "fix-login left $CONV on the way back"
+
+log "an interrupted move is shown, and one click finishes it"
+MOVES="$XDG_STATE_HOME/thurbox-claude-accounts/moves"
+"$FLEET" get task fix-login | python3 -c '
+import json, sys
+task = json.load(sys.stdin)
+json.dump({"name": "fix-login", "task": task, "uid": task["metadata"]["uid"], "source": "default", "target": "work",
+           "conversation": sys.argv[1], "directory": sys.argv[2], "children": [], "covered": [], "subscriptions": [],
+           "notes": [], "phase": "deleting"}, open(sys.argv[3], "w"))' "$CONV" "$WS" "$MOVES/fix-login.json"
+"$FLEET" delete task fix-login >/dev/null
+send r
+wait_for 'the move of fix-login to work stopped' "the interrupted move is not shown" 150
+click 'the move of fix-login to work stopped'
+wait_for 'moved: fix-login now runs on work' "a click did not finish the interrupted move" 600
+[ "$(task_field fix-login status.conversation)" = "$CONV" ] || die "the finished move left $CONV"
+wait_gone 'stopped: click' "the finished move is still shown"
 
 log "a adds an account, and the add row says how to log in"
 send a
@@ -169,11 +202,11 @@ sleep 1
 "$FLEET" list tasks --json | grep >/dev/null '"claude-team"' && die "enter on a logged-out account started a session"
 shot 04-login
 
-log "esc closes the pane, and the paused original shows in the session list"
+log "esc closes the pane, and the moved session keeps its row"
 send Escape
 sleep 0.5
 never 'Claude accounts' "esc did not close the pane"
-wait_for 'fix-log.* +paused' "the original is not shown paused" 150
+wait_for 'fix-log.*◆work' "the moved session has no row of its own" 150
 never 'fix-log.*◆default' "the default account's row carries a chip"
 
 log "the palette opens it"
