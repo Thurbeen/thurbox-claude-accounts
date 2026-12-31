@@ -377,6 +377,14 @@ def cmd_remove(args):
     path = profile_path(name)
     if marked(path) != name:
         raise Refused(f"{path} was not written by thurbox-claude-accounts")
+    with only_move():
+        remove_unused(name, path)
+
+
+def remove_unused(name, path):
+    moving = [task for task in journaled_tasks() if name in (read_journal(task)["source"], read_journal(task)["target"])]
+    if moving:
+        raise Refused(f"the move of {', '.join(moving)} needs {name}: finish it first")
     users = [
         (t.get("metadata") or {}).get("name", "?")
         for t in list_tasks()
@@ -438,6 +446,12 @@ def begins(path, longer):
     return True
 
 
+def keep_aside(path):
+    kept = f"{path}.replaced-{time.time_ns()}"
+    os.replace(path, kept)
+    return [f"the target already had another transcript of this conversation: it is kept in {kept}"]
+
+
 def copy_transcript(source_dir, target_dir, conversation):
     slug = find_transcript(source_dir, conversation)
     if not slug:
@@ -447,14 +461,15 @@ def copy_transcript(source_dir, target_dir, conversation):
     os.makedirs(target, exist_ok=True)
     file = conversation + ".jsonl"
     source_file, target_file = os.path.join(source, file), os.path.join(target, file)
-    if os.path.exists(target_file) and not begins(target_file, source_file):
-        raise Refused(f"{target_file} exists and differs: left as it is")
+    differs = os.path.exists(target_file) and not begins(target_file, source_file)
+    notes = keep_aside(target_file) if differs else []
     shutil.copy2(source_file, target_file)
     if not filecmp.cmp(source_file, target_file, shallow=False):
         raise Refused(f"{target_file} is not the same as the original: the conversation is still being written")
     copy_directory(os.path.join(source, conversation), os.path.join(target, conversation))
     for kept in ("session-env", "file-history"):
         copy_directory(os.path.join(source_dir, kept, conversation), os.path.join(target_dir, kept, conversation))
+    return notes
 
 
 def copy_directory(source, target):
@@ -520,12 +535,14 @@ def copy_memory(source_dir, target_dir, directory, backup):
 
 
 def copy_conversation(source, target, conversation, directory, task_name):
-    copy_transcript(account_dir(source), account_dir(target), conversation)
+    notes = copy_transcript(account_dir(source), account_dir(target), conversation)
     if not directory:
-        return []
+        return notes
     backup = os.path.join(state_dir(), "memory-backup", f"{task_name}-{time.time_ns()}")
     replaced = copy_memory(account_dir(source), account_dir(target), directory, backup)
-    return [f"{replaced} memory files of {target} were older or merged: their previous text is in {backup}"] if replaced else []
+    if replaced:
+        notes.append(f"{replaced} memory files of {target} were older or merged: their previous text is in {backup}")
+    return notes
 
 
 def transcript_rows(directory, conversation):
@@ -594,8 +611,11 @@ def session_seen(status, directory, conversation):
 def wait_confirmed(name, conversation, directory, on_silent_copy=None):
     started = time.monotonic()
     while True:
-        seen = session_seen((get_task(name) or {}).get("status") or {}, directory, conversation)
         waited = time.monotonic() - started
+        try:
+            seen = session_seen((get_task(name) or {}).get("status") or {}, directory, conversation)
+        except (Refused, ValueError, subprocess.SubprocessError):
+            seen = None
         if seen in {"confirmed", "waiting", "lost"} or waited >= confirm_limit():
             return seen
         if seen == "unproven" and on_silent_copy and waited >= SILENT_COPY_S:
@@ -664,37 +684,64 @@ def drop_journal(journal):
 
 
 @contextlib.contextmanager
-def only_move():
+def only_move(patience=5):
     os.makedirs(moves_dir(), mode=0o700, exist_ok=True)
+    until = time.monotonic() + patience
     with open(os.path.join(moves_dir(), ".lock"), "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Refused("another move is running: wait until it is done")
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise Refused("another move is running: wait until it is done")
+                time.sleep(0.1)
         yield
+
+
+def journaled_tasks():
+    try:
+        return [f[: -len(".json")] for f in sorted(os.listdir(moves_dir())) if f.endswith(".json")]
+    except FileNotFoundError:
+        return []
 
 
 def print_unfinished_moves():
     try:
-        journals = [f[: -len(".json")] for f in sorted(os.listdir(moves_dir())) if f.endswith(".json")]
+        journals = journaled_tasks()
         if not journals:
             return
-        with only_move():
+        with only_move(patience=0):
             for name in journals:
-                journal = read_journal(name)
-                if journal["phase"] == "waiting" and now_confirmed(journal):
-                    drop_journal(journal)
+                journal = still_unfinished(read_journal(name))
+                if not journal:
                     continue
                 print("\t".join(["unfinished", name, journal["source"], journal["target"], journal["phase"]]))
     except (Refused, OSError, ValueError, subprocess.SubprocessError):
         return
 
 
-def now_confirmed(journal):
+def still_unfinished(journal):
+    if not journal:
+        return None
     task = get_task(journal["name"])
-    return bool(task) and is_ours(task, journal, journal["target"]) and session_seen(
-        task.get("status") or {}, account_dir(journal["target"]), journal["conversation"]
-    ) == "confirmed"
+    never_deleted = (
+        journal["phase"] == "deleting"
+        and task
+        and uid_of(task) == journal["uid"]
+        and not task["metadata"].get("deletionTimestamp")
+    )
+    if never_deleted or goes_on_at_target(journal, task):
+        drop_journal(journal)
+        return None
+    return journal
+
+
+def goes_on_at_target(journal, task):
+    if journal["phase"] not in {"created", "waiting"} or not task or not is_ours(task, journal, journal["target"]):
+        return False
+    seen = session_seen(task.get("status") or {}, account_dir(journal["target"]), journal["conversation"])
+    return seen in {"confirmed", "reported"}
 
 
 def keeps_name(task):
@@ -805,11 +852,21 @@ def print_notes(notes):
         print(f"note\t{clean(note)}")
 
 
+def named_session(args, verb):
+    if len(args) not in (2, 3):
+        raise Refused(f"usage: {verb} <task> <account> [<session key>]")
+    task_name, target, *key = args
+    task = get_task(task_name) if key else None
+    ours = ((task or {}).get("status") or {}).get("session") or {}
+    if key and ours.get("key") != key[0]:
+        raise Refused(f"{task_name} belongs to another Fleet: only sessions of this machine's Fleet move")
+    return task_name, target
+
+
 def cmd_check(args):
-    if len(args) != 2:
-        raise Refused("usage: check <task> <account>")
-    task_name, target = args
-    journal = read_journal(task_name)
+    task_name, target = named_session(args, "check")
+    with only_move():
+        journal = still_unfinished(read_journal(task_name))
     if journal:
         checked_journal(journal, target)
         kind = "undo" if target == journal["source"] else "finish"
@@ -828,23 +885,21 @@ def checked_journal(journal, target):
 
 
 def cmd_move(args):
-    if len(args) != 2:
-        raise Refused("usage: move <task> <account>")
-    task_name, target = args
+    task_name, target = named_session(args, "move")
     with only_move():
-        journal = read_journal(task_name)
+        begun = read_journal(task_name)
+        journal = still_unfinished(begun)
+        if begun and not journal and begun["phase"] != "deleting" and target == begun["target"]:
+            print(f"ok\tmoved\t{task_name}\t{task_name}\t{target}")
+            return
         if journal:
             checked_journal(journal, target)
             if target == journal["source"]:
                 roll_back(journal)
                 print(f"ok\tmoved\t{task_name}\t{task_name}\t{target}")
                 return
-            task = get_task(task_name)
-            if journal["phase"] == "deleting" and task and uid_of(task) == journal["uid"] and not task["metadata"].get("deletionTimestamp"):
-                drop_journal(journal)
-            else:
-                finish_in_place(journal)
-                return
+            finish_in_place(journal)
+            return
         move = movable(task_name, target)
         if move["in_place"]:
             move_in_place(move)
@@ -916,7 +971,10 @@ def is_ours(task, journal, account):
 
 def create_with_amendments(manifest, amendments):
     fleet_storing("apply", "--create-only", "-f", "-", stdin=json.dumps(manifest))
-    name = manifest["metadata"]["name"]
+    amend(manifest["metadata"]["name"], amendments)
+
+
+def amend(name, amendments):
     for amendment in amendments or []:
         words = ["amend", name, "--file", "-"]
         if amendment.get("reason"):
@@ -979,22 +1037,34 @@ def letter(journal, account):
     return "\n".join([f"This session now runs on the Claude account {account}, under the same name. This is a notice, not a new task.", *lines])
 
 
+def send_once(journal, text):
+    if text in journal["sent"]:
+        return
+    fleet_storing("send", journal["name"], "--", text)
+    journal["sent"].append(text)
+
+
 def tell(journal, account):
     text = letter(journal, account) or (
         f"This session now runs on the Claude account {account}, under the same name. This is a notice, not a new task: wait for your next message."
     )
-    fleet_storing("send", journal["name"], "--", text)
+    send_once(journal, text)
 
 
 def recreate(journal, account):
-    create_with_amendments(
-        manifest_of(journal, account, journal["name"]), journal["task"]["spec"].get("amendments")
-    )
+    amendments = journal["task"]["spec"].get("amendments") or []
+    half_made = get_task(journal["name"])
+    if half_made:
+        amend(journal["name"], amendments[len(half_made["spec"].get("amendments") or []):])
+        journal["sent"] = [entry.get("text") for entry in undelivered(half_made)]
+    else:
+        journal["sent"] = []
+        create_with_amendments(manifest_of(journal, account, journal["name"]), amendments)
     notes = []
     given_up = (journal["task"].get("status") or {}).get("deliveryAttempts") or {}
     for entry in undelivered(journal["task"]):
         try:
-            fleet_storing("send", journal["name"], "--", carried_text(entry, (given_up.get(entry.get("key")) or {}).get("failed")))
+            send_once(journal, carried_text(entry, (given_up.get(entry.get("key")) or {}).get("failed")))
         except Refused:
             notes.append(f"a message from {entry.get('from', '?')} could not be carried over; read it with fleet archive get {journal['uid']}")
     if letter(journal, account):
@@ -1018,6 +1088,22 @@ def wait_released(name, limit, uid=None):
         time.sleep(min(poll_seconds(), 0.5))
 
 
+def final_task(uid, last_seen):
+    done = fleet("archive", "get", uid, check=False)
+    if done.returncode != 0:
+        return last_seen
+    try:
+        return json.loads(done.stdout)["task"]
+    except (ValueError, KeyError):
+        return last_seen
+
+
+def release_original(journal):
+    last_seen = wait_released(journal["name"], RELEASE_LIMIT_S, journal["uid"])
+    journal["task"] = final_task(journal["uid"], last_seen or journal["task"])
+    write_journal(journal, "released")
+
+
 def move_in_place(move):
     journal = {k: move[k] for k in ("name", "task", "uid", "source", "target", "conversation", "directory")}
     running = json.loads(fleet("version", "--json").stdout)
@@ -1025,13 +1111,18 @@ def move_in_place(move):
         raise Refused("Fleet is not running: start it, then move again")
     if harness_of(move["target"]) not in (running.get("harnesses") or []):
         raise Refused(f"Fleet does not know the harness {harness_of(move['target'])}: run claude-accounts sync")
+    journal["sent"] = []
     journal["children"] = children_of(move["name"])
     journal["subscriptions"], journal["covered"] = subscriptions_for(move["task"], journal["children"], board_head())
     journal["notes"] = copy_conversation(
         move["source"], move["target"], move["conversation"], move["directory"], move["name"]
     )
-    rehearse(journal)
-    now = movable(move["name"], move["target"])
+    try:
+        rehearse(journal)
+        now = movable(move["name"], move["target"])
+    except Refused:
+        print_notes(journal["notes"])
+        raise
     if (now["uid"], now["conversation"]) != (move["uid"], move["conversation"]):
         raise Refused(f"{move['name']} changed during the check: move it again")
     journal["task"] = now["task"]
@@ -1047,18 +1138,16 @@ def move_in_place(move):
 def finish_in_place(journal):
     name, target = journal["name"], journal["target"]
     if journal["phase"] == "deleting":
-        last = wait_released(name, RELEASE_LIMIT_S, journal["uid"])
-        journal["task"] = last or journal["task"]
-        write_journal(journal, "released")
+        release_original(journal)
     if journal["phase"] == "restoring":
         roll_back(journal)
         raise Refused(f"{name} is back on {journal['source']}: its move to {target} had failed")
     try:
         if journal["phase"] == "released":
-            clear_half_made(journal, target)
-            journal["notes"] += copy_conversation(
-                journal["source"], target, journal["conversation"], journal["directory"], name
-            )
+            if not made_already(journal, target):
+                journal["notes"] += copy_conversation(
+                    journal["source"], target, journal["conversation"], journal["directory"], name
+                )
             journal["notes"] += recreate(journal, target)
             write_journal(journal, "created")
         seen = wait_confirmed(
@@ -1071,7 +1160,7 @@ def finish_in_place(journal):
     except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as why:
         reason = str(why) if isinstance(why, Refused) else type(why).__name__
         roll_back(journal)
-        raise Refused(f"{reason}: {name} is back on {journal['source']}, with its brief and messages")
+        raise Refused(f"{reason}: {name} is back on {journal['source']}, with its brief and undelivered messages")
     notes = list(journal["notes"])
     if journal["covered"]:
         notes.append(f"Fleet no longer relays from {', '.join(journal['covered'])}: {name} gets Board notices of them instead")
@@ -1086,20 +1175,43 @@ def finish_in_place(journal):
     print(f"ok\tmoved\t{name}\t{name}\t{target}")
 
 
-def clear_half_made(journal, *accounts_):
+def made_already(journal, account):
     task = get_task(journal["name"])
-    if not task:
+    if task and not is_ours(task, journal, account):
+        raise Refused(f"another Task took the name {journal['name']}")
+    return bool(task)
+
+
+def take_back(journal):
+    task = get_task(journal["name"])
+    if not task or is_ours(task, journal, journal["source"]):
         return
-    if uid_of(task) != journal["uid"] and not any(is_ours(task, journal, account) for account in accounts_):
+    if not is_ours(task, journal, journal["target"]):
         raise Refused(f"another Task took the name {journal['name']}")
     fleet("delete", "task", journal["name"], "--now")
-    wait_released(journal["name"], ROLLBACK_LIMIT_S)
+    last_seen = wait_released(journal["name"], ROLLBACK_LIMIT_S)
+    keep_what_arrived(journal, final_task(uid_of(task), last_seen or task))
+
+
+def keep_what_arrived(journal, task):
+    saved = journal["task"]
+    amendments = saved["spec"].get("amendments") or []
+    late = (task["spec"].get("amendments") or [])[len(amendments):]
+    if late:
+        saved["spec"]["amendments"] = amendments + late
+    arrived = [entry for entry in undelivered(task) if entry.get("text") not in journal["sent"]]
+    if arrived:
+        status = saved.setdefault("status", {})
+        status["inbox"] = (status.get("inbox") or []) + arrived
+    write_journal(journal, "restoring")
 
 
 def roll_back(journal):
+    if journal["phase"] == "deleting":
+        release_original(journal)
     write_journal(journal, "restoring")
     try:
-        clear_half_made(journal, journal["source"], journal["target"])
+        take_back(journal)
         recreate(journal, journal["source"])
     except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as why:
         reason = str(why) if isinstance(why, Refused) else type(why).__name__
@@ -1130,7 +1242,7 @@ def move_beside(move):
     copied = fingerprint(source_file)
     seen = wait_confirmed(
         new_name, conversation, account_dir(target),
-        lambda: tell({"name": new_name, "task": {}, "children": [], "covered": []}, target),
+        lambda: tell({"name": new_name, "task": {}, "children": [], "covered": [], "sent": []}, target),
     )
     if seen == "waiting":
         raise Refused(f"{new_name} waits on {target}: open it, answer Claude's question, then move {task_name} again to finish")
@@ -1176,7 +1288,7 @@ def main(argv):
     try:
         verb(argv[1:])
     except Refused as why:
-        print(f"error\t{why}", flush=True)
+        print(f"error\t{clean(why)}", flush=True)
         return 1
     except (OSError, subprocess.SubprocessError, ValueError) as why:
         print(f"error\t{type(why).__name__}: {why}", flush=True)

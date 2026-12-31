@@ -33,8 +33,8 @@ address.
   - The variable `CLAUDE_ACCOUNTS_MOVE_TIMEOUT`: seconds, default 180.
 - Runs: the helper `bin/claude-accounts` with `python3`, through the `run`
   capability, on this machine only: `list`, `add <name>`, `sync`,
-  `prefer <name>`, `remove <name>`, `check <task> <account>`,
-  `move <task> <account>`. It calls
+  `prefer <name>`, `remove <name>`, `check <task> <account> [<key>]`,
+  `move <task> <account> [<key>]`. It calls
   `claude` and `fleet`. A session starts through the `sessions` capability.
 - Writes:
   - Fleet harness profiles `<Fleet config dir>/harnesses/claude-<name>.toml`

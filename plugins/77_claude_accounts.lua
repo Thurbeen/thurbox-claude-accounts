@@ -152,6 +152,7 @@ local function poll_job()
       kind = "move",
       account = about.account,
       task = about.task,
+      key = about.key,
       fleet = about.fleet,
       notes = result.notes,
       text = model.move_question(about.name, about.from, about.account, result.fields[4]),
@@ -218,26 +219,30 @@ local function ask_move(account)
     return
   end
   local task = model.task_of(session.id)
-  start_job(
-    "checking " .. session.name .. " and " .. account.name,
-    { "check", task, account.name },
-    {
-      account = account.name,
-      name = session.name,
-      from = from,
-      task = task,
-      fleet = session.id:match("^([^:]+):"),
-    }
-  )
+  if session.host then
+    say(session.name .. " runs on another machine: only local sessions move", "bad")
+    return
+  end
+  local label = "checking " .. session.name .. " and " .. account.name
+  start_job(label, { "check", task, account.name, session.key }, {
+    key = session.key,
+    account = account.name,
+    name = session.name,
+    from = from,
+    task = task,
+    fleet = session.id:match("^([^:]+):"),
+  })
 end
 
 local function finish_move(task)
   local fleet = ((thurbox.sessions or {})[1] or {}).id
   for _, move in ipairs(held.unfinished) do
     if move.task == task and not state.job then
+      local back = move.phase == "restoring"
       start_job(
-        "finishing the move of " .. task .. " to " .. move.to,
-        { "move", task, move.to },
+        back and ("bringing " .. task .. " back to " .. move.from)
+          or ("finishing the move of " .. task .. " to " .. move.to),
+        { "move", task, back and move.from or move.to },
         fleet and { fleet = fleet:match("^([^:]+):") }
       )
     end
@@ -268,7 +273,7 @@ local function confirmed()
   if ask.kind == "move" then
     start_job(
       "moving " .. ask.task .. " to " .. ask.account,
-      { "move", ask.task, ask.account },
+      { "move", ask.task, ask.account, ask.key },
       { fleet = ask.fleet }
     )
   else
@@ -357,6 +362,18 @@ local ACTIONS = {
     end
   end,
 }
+
+local ALLOWED_DURING_JOB = {
+  ["claudeaccounts.next"] = true,
+  ["claudeaccounts.previous"] = true,
+  ["claudeaccounts.close"] = true,
+}
+
+local function act(action)
+  if not state.job or ALLOWED_DURING_JOB[action] then
+    ACTIONS[action]()
+  end
+end
 
 local KEYS = {
   j = "claudeaccounts.next",
@@ -595,9 +612,8 @@ return {
       cursor():select_by_id("acct:" .. tostring((args or {}).name))
       return true
     end
-    local fn = state.open and not state.mode and not state.confirm and ACTIONS[action]
-    if fn then
-      fn()
+    if state.open and not state.mode and not state.confirm and ACTIONS[action] then
+      act(action)
       return true
     end
     return false
@@ -614,13 +630,13 @@ return {
     if state.confirm or state.mode then
       return on_mode_key(key)
     elseif state.picking and key.key == "enter" then
-      ACTIONS["claudeaccounts.new_session"]()
+      act("claudeaccounts.new_session")
       return true
     end
     local action = not (key.ctrl or key.alt or key.cmd)
       and (KEYS[key.char or key.key] or KEYS[key.key])
     if action then
-      ACTIONS[action]()
+      act(action)
     end
     return true
   end,

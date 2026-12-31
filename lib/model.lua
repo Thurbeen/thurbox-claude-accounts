@@ -77,7 +77,7 @@ function M.unfinished(stdout)
   for line in lines(stdout) do
     local f = split(line)
     if f[1] == "unfinished" then
-      moves[#moves + 1] = { task = f[2], from = f[3], to = f[4], waiting = f[5] == "waiting" }
+      moves[#moves + 1] = { task = f[2], from = f[3], to = f[4], phase = f[5] }
     end
   end
   return moves

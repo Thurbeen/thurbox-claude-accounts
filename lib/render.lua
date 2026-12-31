@@ -215,11 +215,15 @@ function M.pane(view, ctx)
   children[#children + 1] =
     line(add_spans(view, "+ add account…"), { id = "acct:+", role = "row" })
   for _, move in ipairs(view.unfinished or {}) do
-    local text = move.waiting
+    local text = move.phase == "waiting"
         and (" ⚠ %s waits on %s: answer Claude in it, then click here or press f"):format(
           move.task,
           move.to
         )
+      or move.phase == "restoring" and (" ⚠ %s is not running: click here or press f to bring it back to %s"):format(
+        move.task,
+        move.from
+      )
       or (" ⚠ the move of %s to %s stopped: click here or press f to finish it"):format(
         move.task,
         move.to

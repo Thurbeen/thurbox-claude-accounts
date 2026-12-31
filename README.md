@@ -166,7 +166,8 @@ one:
 
 - the transcript `projects/<project>/<conversation>.jsonl` and the directory
   beside it. A shorter copy that the transcript continues is brought up to
-  date. Any other file at that path stops the move.
+  date. Any other file at that path is kept beside it, as
+  `<conversation>.jsonl.replaced-<time>`.
 - `session-env/<conversation>` and `file-history/<conversation>`.
 - the project's memory, `projects/<project>/memory`. When both accounts have a
   file and they differ, the newer one wins. `MEMORY.md` gets the lines of both.
@@ -205,15 +206,17 @@ Any other conversation is a failure, however healthy the session looks.
 
 When the target account does not trust the folder, Claude asks and Fleet does
 not answer. The pane says so before the move. After it, the session waits: open
-it and answer. The ⚠ line goes away once the session reports. To give up, move
-the session back to its old account.
+it and answer. The ⚠ line goes away once the session reports. Moving the
+session back before that undoes the move, and takes along the messages and
+amendments that arrived since. Moving it back later is an ordinary move, so
+the work done on the new account goes with it.
 
 ### When a step fails
 
 | Failure | Same name | New Task |
 | --- | --- | --- |
 | Before anything is deleted | Nothing changed | Nothing changed |
-| Fleet refuses the new Task, or the session does not continue the conversation (180 s) | The Task is created again on the old account, with its brief and messages | The new Task is deleted, and the original is as it was |
+| Fleet refuses the new Task, or the session does not continue the conversation (180 s) | The Task is created again on the old account, with its brief and undelivered messages | The new Task is deleted, and the original is as it was |
 | The move is killed, or Fleet does not release the Task | The Task is saved in `moves/<task>.json`. The pane shows a ⚠ line: click it to finish, or run `move <task> <old account>` to undo | Run the move again |
 | The original's transcript changes during the move | Checked again after the session stopped | Both stay, and the original is not paused. Delete the new Task and move again, or keep both |
 | The original cannot be paused | Does not apply | The error says so. Pause it before you type in the moved session |
@@ -291,11 +294,14 @@ The CLI prints one line per result, fields separated by tabs. A refusal is
 | `sync` | `ok synced` |
 | `prefer <name>` | `ok preferred <name>` |
 | `remove <name>` | `ok removed <name> <dir>` |
-| `check <task> <account>` | `note <text>` lines, then `ok checked <task> <new task> <account> <same\|new\|finish\|undo>`; changes nothing |
-| `move <task> <account>` | `note <text>` lines, then `ok moved <task> <new task> <account>` |
+| `check <task> <account> [<session key>]` | `note <text>` lines, then `ok checked <task> <new task> <account> <same\|new\|finish\|undo>`; changes nothing |
+| `move <task> <account> [<session key>]` | `note <text>` lines, then `ok moved <task> <new task> <account>` |
 
 `list` also prints `unfinished <task> <from> <to> <phase>` for each move that
-is not finished.
+is not finished. With a session key, `check` and `move` refuse a Task whose
+`status.session.key` is another one: the pane passes the selected session's, so
+a session of another Fleet is never mistaken for a local Task of the same name.
+`remove` is refused while an unfinished move names the account.
 
 Fleet picks up a written profile on its next sweep, within about a second,
 and holds a Task on that harness until then. The mod never restarts Fleet.

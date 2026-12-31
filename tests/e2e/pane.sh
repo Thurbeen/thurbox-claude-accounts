@@ -142,6 +142,10 @@ wait_for 'work may not trust this folder' "the question does not mention the fol
 shot 05-confirm
 send y
 wait_for 'moving fix-login to work' "the move did not start" 50
+send x
+send p
+sleep 0.5
+never 'Remove account' "a key acted while the move was running"
 wait_for 'moved: fix-login now runs on work' "the move did not finish" 600
 [ "$(task_field fix-login status.conversation)" = "$CONV" ] || die "fix-login did not resume $CONV"
 [ "$(task_field fix-login spec.harness)" = claude-work ] || die "fix-login does not run on work"
@@ -169,7 +173,7 @@ import json, sys
 task = json.load(sys.stdin)
 json.dump({"name": "fix-login", "task": task, "uid": task["metadata"]["uid"], "source": "default", "target": "work",
            "conversation": sys.argv[1], "directory": sys.argv[2], "children": [], "covered": [], "subscriptions": [],
-           "notes": [], "phase": "deleting"}, open(sys.argv[3], "w"))' "$CONV" "$WS" "$MOVES/fix-login.json"
+           "notes": [], "sent": [], "phase": "deleting"}, open(sys.argv[3], "w"))' "$CONV" "$WS" "$MOVES/fix-login.json"
 "$FLEET" delete task fix-login >/dev/null
 send r
 wait_for 'the move of fix-login to work stopped' "the interrupted move is not shown" 150

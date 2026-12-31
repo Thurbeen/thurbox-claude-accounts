@@ -28,7 +28,9 @@ thurbox-claude-accounts is a thurbox interface pane (Lua) and a helper
   one only when every `spec.workspace` URL is `file://`, the target's manifest
   was accepted in a rehearsal, and the Task is saved in `moves/<task>.json`.
 - After that delete, every failure recreates the Task on its old account from
-  the saved file. The file goes only once the Task exists again.
+  the saved file, with what reached the new one since. Undo and finish first
+  look whether the session already goes on: they never delete its work. The
+  file goes only once the Task exists again.
 - Any other move never deletes the original, and never pauses it before the
   moved session is confirmed.
 - A moved session is confirmed on the original's conversation id, or on

@@ -27,6 +27,11 @@ def save(task):
 verb = args[0]
 if verb == "list":
     print(json.dumps([json.load(open(os.path.join(tasks, f))) for f in sorted(os.listdir(tasks))]))
+elif verb == "archive":
+    kept = os.path.join(root, "archive", args[2])
+    if not os.path.exists(kept):
+        sys.exit(3)
+    print(open(kept).read())
 elif verb == "version":
     harnesses = os.path.join(os.environ["HOME"], ".config", "fleet", "harnesses")
     print(json.dumps({"manager": {"held": True}, "harnesses": ["claude"] + [f[:-5] for f in os.listdir(harnesses)]}))
@@ -34,6 +39,11 @@ elif verb == "get" and args[1] == "board":
     print(json.dumps({"metadata": {"name": "fleet"}, "status": {"head": 41}}))
 elif verb == "get":
     task = load(args[2])
+    hiccup = os.environ.get("FAKE_FLEET_HICCUP")
+    if hiccup and task["spec"].get("resumeConversation") and not os.path.exists(hiccup):
+        open(hiccup, "w").close()
+        print("error: store busy", file=sys.stderr)
+        sys.exit(1)
     planned = task["spec"].get("resumeConversation")
     if os.environ.get("FAKE_FLEET_RESUMES") == "1" and planned:
         task.setdefault("status", {}).update(
@@ -83,7 +93,15 @@ elif verb == "label":
         labels[key] = value
     save(task)
 elif verb == "delete":
-    load(args[2])
+    gone = load(args[2])
+    if os.environ.get("FAKE_FLEET_KILLS_MOVER_BEFORE_DELETE") == args[2]:
+        os.kill(os.getppid(), 9)
+        sys.exit(1)
+    late = os.environ.get("FAKE_FLEET_LATE_MESSAGE")
+    if late:
+        gone["status"].setdefault("inbox", []).append({"key": "late", "from": "cli/late", "text": late})
+    os.makedirs(os.path.join(root, "archive"), exist_ok=True)
+    json.dump({"task": gone}, open(os.path.join(root, "archive", str(gone["metadata"].get("uid"))), "w"))
     os.remove(path(args[2]))
     if os.environ.get("FAKE_FLEET_KILLS_MOVER_AFTER_DELETE") == args[2]:
         os.kill(os.getppid(), 9)

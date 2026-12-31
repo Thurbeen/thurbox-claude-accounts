@@ -297,6 +297,15 @@ class MoveSandbox(Sandbox):
         path = os.path.join(self.fleet_dir, "tasks", name + ".json")
         return json.load(open(path)) if os.path.exists(path) else None
 
+    def message(self, id_, kind="assistant", **more):
+        return dict({"type": kind, "uuid": id_}, **more)
+
+    def write_transcript(self, account, conversation, rows, slug="-ws"):
+        folder = os.path.join(self.dir_of(account), "projects", slug)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, conversation + ".jsonl"), "w") as f:
+            f.writelines(json.dumps(row) + "\n" for row in rows)
+
 
 class Move(MoveSandbox):
     def test_move_copies_the_transcript_and_retires_the_original_only_once_confirmed(self):
@@ -397,15 +406,6 @@ class Move(MoveSandbox):
         json.dump(orig, open(os.path.join(self.fleet_dir, "tasks", "orig.json"), "w"))
         self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
 
-    def message(self, id_, kind="assistant", **more):
-        return dict({"type": kind, "uuid": id_}, **more)
-
-    def write_transcript(self, account, conversation, rows, slug="-ws"):
-        folder = os.path.join(self.dir_of(account), "projects", slug)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, conversation + ".jsonl"), "w") as f:
-            f.writelines(json.dumps(row) + "\n" for row in rows)
-
     def test_a_copy_that_holds_the_last_message_of_the_original_confirms_the_move(self):
         self.write_transcript("default", "c1", [self.message("m1", "user"), self.message("m2")])
         self.write_transcript("work", "c2", [self.message("m2", forkedFrom={"sessionId": "c1", "messageUuid": "m2"})])
@@ -432,12 +432,15 @@ class Move(MoveSandbox):
         self.assertIn("not logged in", self.run_helper("move", "orig", "out", ok=False))
         self.assertFalse(os.path.exists(os.path.join(self.dir_of("out"), "projects")))
 
-    def test_an_older_copy_at_the_target_is_brought_up_to_date_and_a_different_one_is_kept(self):
+    def test_a_different_transcript_at_the_target_is_kept_beside_the_new_copy(self):
         self.write_transcript("default", "c1", [self.message("m1"), self.message("m2")])
         self.write_transcript("work", "c1", [self.message("other")])
-        self.assertIn("differs", self.run_helper("move", "orig", "work", ok=False))
-        self.write_transcript("work", "c1", [self.message("m1")])
-        self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+        out = self.run_helper("move", "orig", "work", extra={"FAKE_FLEET_RESUMES": "1"})
+        folder = pathlib.Path(self.dir_of("work"), "projects", "-ws")
+        self.assertEqual((folder / "c1.jsonl").read_bytes(), pathlib.Path(self.slug, "c1.jsonl").read_bytes())
+        [kept] = folder.glob("c1.jsonl.replaced-*")
+        self.assertIn("other", kept.read_text())
+        self.assertIn(str(kept), out)
 
 
 class MoveInPlace(MoveSandbox):
@@ -559,6 +562,75 @@ class MoveInPlace(MoveSandbox):
         self.assertEqual([row[4] for row in self.unfinished()], ["waiting"])
         self.assertEqual(rows(self.run_helper("list", extra={"FAKE_FLEET_RESUMES": "1"}), "unfinished"), [])
         self.assertEqual(self.load("lead")["spec"]["harness"], "claude-work")
+
+    WAITS = {"FAKE_FLEET_RESUMES": "0", "FAKE_FLEET_ASKS": "1"}
+
+    def late_message(self):
+        lead = self.load("lead")
+        lead["status"].setdefault("inbox", []).append({"key": "x", "from": "cli/x", "text": "LATE"})
+        self.save(lead)
+
+    def test_moving_back_once_the_session_answered_takes_its_new_work_along(self):
+        self.move_lead(**self.WAITS)
+        with open(os.path.join(self.dir_of("work"), "projects", "-ws", "c1.jsonl"), "a") as f:
+            f.write(json.dumps(self.message("done-on-work")) + "\n")
+        self.assertIn("\tsame", self.run_helper("check", "lead", "default", extra={"FAKE_FLEET_RESUMES": "1"}))
+        self.move_lead("default")
+        self.assertIn("done-on-work", open(os.path.join(self.slug, "c1.jsonl")).read())
+
+    def test_undoing_a_waiting_move_keeps_late_messages_and_amendments_once(self):
+        self.move_lead(**self.WAITS)
+        self.late_message()
+        lead = self.load("lead")
+        lead["spec"]["amendments"].append({"text": "late amendment"})
+        self.save(lead)
+        self.move_lead("default", **self.WAITS)
+        texts = self.sent()
+        self.assertEqual(sum("LATE" in t for t in texts), 1)
+        self.assertEqual(sum("Which port?" in t for t in texts), 1)
+        self.assertEqual([a["text"] for a in self.load("lead")["spec"]["amendments"]], ["and this", "late amendment"])
+
+    def test_undoing_a_move_that_deleted_nothing_leaves_the_task_alone(self):
+        self.move_lead(ok=False, FAKE_FLEET_KILLS_MOVER_BEFORE_DELETE="lead")
+        self.late_message()
+        self.move_lead("default", ok=False)
+        lead = self.load("lead")
+        self.assertEqual(lead["metadata"]["uid"], "u-old")
+        self.assertIn("LATE", self.sent())
+        self.assertEqual(self.unfinished(), [])
+
+    def test_a_message_that_arrives_with_the_delete_is_carried_over(self):
+        self.move_lead(FAKE_FLEET_LATE_MESSAGE="just in time")
+        self.assertTrue(any("just in time" in text for text in self.sent()))
+
+    def test_finishing_never_deletes_the_moved_task_a_killed_move_made(self):
+        self.move_lead(**self.WAITS)
+        uid = self.load("lead")["metadata"]["uid"]
+        saved = os.path.join(self.home, ".local", "state", "thurbox-claude-accounts", "moves", "lead.json")
+        journal = json.load(open(saved))
+        journal["phase"] = "released"
+        json.dump(journal, open(saved, "w"))
+        self.move_lead(FAKE_FLEET_RESUMES="0", FAKE_FLEET_ASKS="1")
+        self.assertEqual(self.load("lead")["metadata"]["uid"], uid)
+        self.assertEqual(sum("Which port?" in text for text in self.sent()), 1)
+
+    def test_an_account_of_an_unfinished_move_cannot_be_removed(self):
+        self.move_lead(ok=False, FAKE_FLEET_KILLS_MOVER_AFTER_DELETE="lead")
+        self.assertIn("lead", self.run_helper("remove", "work", ok=False))
+
+    def test_a_session_of_another_fleet_is_refused(self):
+        self.lead["status"]["session"] = {"key": "task/lead/u-old/spawn"}
+        self.save(self.lead)
+        self.assertIn("another Fleet", self.run_helper("check", "lead", "work", "task/lead/u-else/spawn", ok=False))
+        self.assertIn("another Fleet", self.move_lead_with_key("task/lead/u-else/spawn"))
+        self.assertIn("\tsame", self.run_helper("check", "lead", "work", "task/lead/u-old/spawn"))
+
+    def move_lead_with_key(self, key):
+        return self.run_helper("move", "lead", "work", key, ok=False)
+
+    def test_one_unreadable_answer_does_not_roll_a_move_back(self):
+        out = self.move_lead(FAKE_FLEET_HICCUP=os.path.join(self.root, "hiccup"))
+        self.assertIn("ok\tmoved\tlead\tlead\twork", out)
 
     def test_trust_is_reported_before_the_move_and_never_written(self):
         self.assertIn("may not trust", self.run_helper("check", "lead", "work"))
