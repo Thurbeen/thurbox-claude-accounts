@@ -203,8 +203,9 @@ The move is confirmed when the session's agent reports either:
   copies the conversation to a new id and cannot use the earlier thinking.
 
 Any other conversation is a failure, however healthy the session looks. The
-one exception is a session that was left waiting: you may have started another
-conversation in it, so finishing the move leaves it alone and says so.
+one exception is a session that an interrupted or waiting move left running: you
+may have started another conversation in it, so finishing the move leaves it
+alone and says so.
 
 When the target account does not trust the folder, Claude asks and Fleet does
 not answer. The pane says so before the move. After it, the session waits: open

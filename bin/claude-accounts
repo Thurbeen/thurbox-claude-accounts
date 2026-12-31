@@ -897,7 +897,20 @@ def cmd_check(args):
     print(f"ok\tchecked\t{task_name}\t{move['new_name']}\t{target}\t{'same' if move['in_place'] else 'new'}")
 
 
+def refuse_a_taken_name(journal):
+    task = get_task(journal["name"])
+    known = not task or uid_of(task) == journal["uid"] or any(
+        is_ours(task, journal, account) for account in (journal["source"], journal["target"])
+    )
+    if not known:
+        raise Refused(
+            f"another Task took the name {journal['name']} before its move was finished: delete that Task to restore the "
+            f"moved one, or remove {journal_path(journal['name'])} to give the moved one up"
+        )
+
+
 def checked_journal(journal, target):
+    refuse_a_taken_name(journal)
     if target not in (journal["source"], journal["target"]):
         raise Refused(
             f"the move of {journal['name']} from {journal['source']} to {journal['target']} is not finished: finish it first"
@@ -909,6 +922,8 @@ def cmd_move(args):
     with only_move():
         begun = read_journal(task_name)
         journal = still_unfinished(begun)
+        if journal:
+            checked_journal(journal, target)
         if journal and journal["phase"] == "released" and target == journal["source"] and made_already(journal, journal["target"]):
             journal["notes"] += recreate(journal, journal["target"])
             write_journal(journal, "created")
@@ -917,7 +932,6 @@ def cmd_move(args):
             print(f"ok\tmoved\t{task_name}\t{task_name}\t{target}")
             return
         if journal:
-            checked_journal(journal, target)
             if target == journal["source"]:
                 roll_back(journal)
                 print_notes(journal["notes"])
@@ -1186,7 +1200,8 @@ def finish_in_place(journal):
     left_running = journal["phase"] in {"created", "waiting"}
     try:
         if journal["phase"] == "released":
-            if not made_already(journal, target):
+            left_running = made_already(journal, target)
+            if not left_running:
                 journal["notes"] += copy_conversation(
                     journal["source"], target, journal["conversation"], journal["directory"], name
                 )

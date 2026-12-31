@@ -680,6 +680,27 @@ class MoveInPlace(MoveSandbox):
         self.work_on("work")
         self.assertEqual(rows(self.run_helper("list", extra={"FAKE_FLEET_RESUMES": "1", **elsewhere}), "unfinished"), [])
 
+    def test_finishing_after_a_kill_while_filling_leaves_another_conversation_alone(self):
+        self.killed_while_filling()
+        uid = self.load("lead")["metadata"]["uid"]
+        self.write_transcript("work", "c9", [self.message("n1", "user"), self.message("n2")])
+        elsewhere = {"FAKE_FLEET_CONVERSATION": "c9", "CLAUDE_ACCOUNTS_MOVE_TIMEOUT": "0.3"}
+        self.assertIn("another conversation", self.move_lead(ok=False, **elsewhere))
+        self.assertEqual(self.load("lead")["metadata"]["uid"], uid)
+
+    def test_a_new_task_under_the_name_is_left_alone_and_the_way_out_is_named(self):
+        self.move_lead(**self.WAITS)
+        other = self.load("lead")
+        other["metadata"].update(uid="u-other", labels={})
+        self.save(other)
+        [before] = self.unfinished()
+        for account in ("work", "default"):
+            out = self.move_lead(account, ok=False)
+            self.assertIn("another Task took the name lead", out)
+            self.assertIn(os.path.join("moves", "lead.json"), out)
+        self.assertEqual(self.unfinished(), [before])
+        self.assertEqual(self.load("lead")["metadata"]["uid"], "u-other")
+
     def test_a_delete_that_fleet_did_but_called_failed_keeps_the_saved_task(self):
         self.move_lead(ok=False, FAKE_FLEET_DELETE_ANSWERS_WRONG="lead")
         self.assertEqual(len(self.unfinished()), 1)
