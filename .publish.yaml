@@ -21,6 +21,7 @@ gate:
   - name: e2e
     run:
       - tests/e2e/move_session.sh
+      - tests/e2e/move_in_place.sh
       - tests/e2e/new_session.sh
       - tests/e2e/pane.sh
       - tests/e2e/session_list.sh

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  THURBOX_TAG: v3.42.6
+  THURBOX_TAG: v3.50.7
 
 jobs:
   lint:
@@ -67,6 +67,8 @@ jobs:
           ./fleet --version
       - name: A move with real Fleet and runtime-mux
         run: THURBOX_BIN="$RUNNER_TEMP/bin" FLEET_BIN="$RUNNER_TEMP/bin" tests/e2e/move_session.sh
+      - name: A move that keeps the session's name, with children, messages and a rollback
+        run: THURBOX_BIN="$RUNNER_TEMP/bin" FLEET_BIN="$RUNNER_TEMP/bin" tests/e2e/move_in_place.sh
       - name: A session on an account added while Fleet runs
         run: THURBOX_BIN="$RUNNER_TEMP/bin" FLEET_BIN="$RUNNER_TEMP/bin" tests/e2e/new_session.sh
       - name: The pane in a real thurbox

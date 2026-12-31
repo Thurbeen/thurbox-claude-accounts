@@ -67,6 +67,36 @@ check("result reads an action answer", function()
   eq(model.result("").ok, false)
 end)
 
+check("a result carries its notes", function()
+  local r = model.result("note\tone\nnote\ttwo\nok\tchecked\tlead\tlead\twork\tsame\n")
+  eq(r.verb, "checked")
+  eq(table.concat(r.notes, ","), "one,two")
+end)
+
+check("unfinished moves are read beside the accounts", function()
+  local text = "unfinished\tlead\tdefault\twork\twaiting\nunfinished\tb\twork\tdefault\tdeleting\n"
+    .. LIST
+  local moves = model.unfinished(text)
+  eq(#moves, 2)
+  eq(moves[1].task .. moves[1].from .. moves[1].to, "leaddefaultwork")
+  eq(moves[1].phase, "waiting")
+  eq(moves[2].phase, "deleting")
+  eq(#assert(model.parse(text)), #assert(model.parse(LIST)))
+end)
+
+check("the question says what happens to the session", function()
+  eq(
+    model.move_question("A", "x", "y", "same"),
+    "Move A from x to y? It keeps its name and conversation."
+  )
+  eq(
+    model.move_question("A", "x", "y", "new"),
+    "Move A from x to y? The original is paused, not deleted."
+  )
+  eq(model.move_question("A", "x", "y", "undo"), "Bring A back to y?")
+  eq(model.move_question("A", "x", "y", "finish"), "Finish the move of A to y?")
+end)
+
 check("an agent maps to its account", function()
   local accounts = assert(model.parse(LIST))
   eq(model.account_of(accounts, "claude"), "default")

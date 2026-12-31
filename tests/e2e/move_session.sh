@@ -12,15 +12,17 @@ mock_login "$HOME/.claude-work" pro
 "$FLEET" up >"$ROOT/up.log" 2>&1 &
 UP_PID=$!
 
-WS="$ROOT/ws"
-mkdir -p "$WS"
-log "an interactive session on the default account"
+REPO="$ROOT/repo"
+git init -q -b main "$REPO"
+git -C "$REPO" -c user.name=demo -c user.email=demo@example.invalid commit -q --allow-empty -m init
+log "an interactive session on the default account, in a worktree that Fleet made"
 "$FLEET" apply --create-only -f - >/dev/null <<JSON
 {"apiVersion":"fleet/v1alpha1","kind":"Task","metadata":{"name":"orig","labels":{"thurbox.dev/name":"Fix login"}},
- "spec":{"harness":"claude","host":"local","workspace":["file://$WS"],"dispatch":true}}
+ "spec":{"harness":"claude","host":"local","workspace":["git+file://$REPO?branch=fix#main"],"dispatch":true}}
 JSON
 CONV="$(wait_conversation orig)"
 wait_task orig status.agentState idle "orig never went idle"
+WS="$("$FLEET" get task orig | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["workspace"]["dirs"][0])')"
 SLUG="$HOME/.claude/projects/$(printf '%s' "$WS" | sed 's/[^A-Za-z0-9]/-/g')"
 [ -f "$SLUG/$CONV.jsonl" ] || die "no transcript for $CONV in the default account"
 
@@ -31,6 +33,7 @@ log "move it to the work account"
 log "the moved session resumed the same conversation, in the work account's directory"
 [ "$(task_field orig-work status.conversation)" = "$CONV" ] || die "orig-work did not resume $CONV"
 [ "$(task_field orig-work spec.harness)" = "claude-work" ] || die "orig-work does not run claude-work"
+
 WORK_SLUG="$HOME/.claude-work/projects/$(basename "$SLUG")"
 grep -q '"resumed": true' "$WORK_SLUG/$CONV.jsonl" || die "the work account's copy was not resumed"
 python3 - "$FLEET_CONFIG" "$CONV" "$HOME/.claude-work" <<'PY' || die "the fake agent saw no resume in the work account"

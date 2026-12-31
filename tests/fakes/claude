@@ -5,33 +5,130 @@ import re
 import subprocess
 import sys
 import time
+import tty
 import uuid
 
 args = sys.argv[1:]
 config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+state_file = (
+    os.path.join(config, ".claude.json")
+    if os.environ.get("CLAUDE_CONFIG_DIR")
+    else os.path.expanduser("~/.claude.json")
+)
+
+
+def auth():
+    path = os.path.join(config, "fake-auth.json")
+    return json.load(open(path)) if os.path.exists(path) else {"loggedIn": False}
+
 
 if args[:2] == ["auth", "status"]:
-    path = os.path.join(config, "fake-auth.json")
-    if os.path.exists(path):
-        print(open(path).read())
-        sys.exit(0)
-    print(json.dumps({"loggedIn": False}))
-    sys.exit(1)
+    print(json.dumps(auth()))
+    sys.exit(0 if auth()["loggedIn"] else 1)
 
 if "-p" in args or not os.environ.get("FLEET_SIGNAL_FILE"):
     print(json.dumps({"argv": args, "config": os.environ.get("CLAUDE_CONFIG_DIR")}))
     sys.exit(0)
 
-conversation = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 cwd = os.getcwd()
 project = os.path.join(config, "projects", re.sub(r"[^A-Za-z0-9]", "-", cwd))
 os.makedirs(project, exist_ok=True)
-transcript = os.path.join(project, conversation + ".jsonl")
-resumed = os.path.exists(transcript)
-with open(transcript, "a") as f:
-    f.write(json.dumps({"type": "system", "resumed": resumed, "cwd": cwd}) + "\n")
+organization = auth().get("organization", "org-1")
+
+
+def transcript_of(conversation):
+    return os.path.join(project, conversation + ".jsonl")
+
+
+def rows_of(conversation):
+    path = transcript_of(conversation)
+    return [json.loads(line) for line in open(path)] if os.path.exists(path) else []
+
+
+def write(rows):
+    with open(transcript_of(conversation), "a") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def message(kind, text):
+    return {"type": kind, "uuid": str(uuid.uuid4()), "sessionId": conversation, "text": text}
+
+
+asked = args[args.index("--resume") + 1] if "--resume" in args else None
+history = rows_of(asked) if asked else []
+if os.path.exists(os.path.join(config, "fake-forgets")):
+    asked, history = None, []
+owner = next((row["organization"] for row in history if row["type"] == "session-owner"), organization)
+copied = bool(history) and owner != organization
+conversation = asked if asked and not copied else str(uuid.uuid4())
+
+buffer = b""
+
+
+def read_message():
+    global buffer
+    text = b""
+    while True:
+        while not buffer:
+            buffer = os.read(0, 65536)
+            if not buffer:
+                sys.exit(0)
+        if buffer.startswith(b"\x1b[200~"):
+            while b"\x1b[201~" not in buffer:
+                buffer += os.read(0, 65536)
+            pasted, buffer = buffer[6:].split(b"\x1b[201~", 1)
+            text += pasted.replace(b"\r", b"\n")
+            continue
+        key, buffer = buffer[:1], buffer[1:]
+        if key in b"\r\n":
+            return text.decode()
+        text += key
+
+
+def show(text):
+    sys.stdout.write(text.replace("\n", "\r\n"))
+    sys.stdout.flush()
+
+
+def composer():
+    rule = "─" * 40
+    show(f"{rule}\n❯ \n{rule}\n  ? for shortcuts\x1b[2A\x1b[3G")
+
+
+def trusted():
+    try:
+        projects = json.load(open(state_file)).get("projects", {})
+    except OSError:
+        projects = {}
+    return projects.get(cwd, {}).get("hasTrustDialogAccepted") is True
+
+
+if sys.stdin.isatty():
+    tty.setraw(0)
+    show("\x1b[?2004h")
+
+if os.path.exists(os.path.join(config, "fake-asks-trust")) and not trusted():
+    show("Do you trust the files in this folder?\n\n❯ 1. Yes, I trust this folder\n  2. No, exit\n\nEnter to confirm · Esc to cancel")
+    read_message()
+    with open(state_file, "w") as f:
+        json.dump({"projects": {cwd: {"hasTrustDialogAccepted": True}}}, f)
+    show("\x1b[2J\x1b[H")
+
+if copied:
+    write([{"type": "session-owner", "organization": organization}])
+    write(
+        dict(row, sessionId=conversation, forkedFrom={"sessionId": asked, "messageUuid": row["uuid"]})
+        for row in history
+        if row.get("uuid")
+    )
+elif not history:
+    write([{"type": "session-owner", "organization": organization}])
+write([{"type": "system", "resumed": bool(history), "cwd": cwd}])
 with open(os.path.join(os.path.dirname(os.environ["FLEET_SIGNAL_FILE"]), "fake-claude.log"), "a") as log:
-    log.write(json.dumps({"config": config, "argv": args, "conversation": conversation, "resumed": resumed}) + "\n")
+    log.write(
+        json.dumps({"config": config, "argv": args, "conversation": conversation, "resumed": bool(history)}) + "\n"
+    )
 
 
 def signal(state, **payload):
@@ -39,14 +136,20 @@ def signal(state, **payload):
     subprocess.run(["fleet", "signal", state], input=json.dumps(payload), text=True, check=False)
 
 
-signal("idle", hook_event_name="SessionStart")
 account = os.path.basename(config.rstrip("/"))
-print(f"fake claude  account {account}  conversation {conversation[:8]}  {'resumed' if resumed else 'new'}")
-print("> ", end="", flush=True)
-for line in sys.stdin:
-    signal("prompt", hook_event_name="UserPromptSubmit", prompt=line.strip())
-    with open(transcript, "a") as f:
-        f.write(json.dumps({"type": "user", "text": line.strip()}) + "\n")
+show(f"fake claude  account {account}  conversation {conversation[:8]}  {'resumed' if history else 'new'}\n")
+if copied:
+    show(f"Copied to {auth()['email']}. The original stays with the account that started it.\n")
+composer()
+signal("idle", hook_event_name="SessionStart")
+while True:
+    text = read_message()
+    if not text.strip():
+        continue
+    signal("prompt", hook_event_name="UserPromptSubmit", prompt=text)
+    write([message("user", text)])
     time.sleep(0.2)
+    write([message("assistant", "done")])
+    show(f"\x1b[2K\r{text}\n\x1b[J")
+    composer()
     signal("idle", hook_event_name="Stop")
-    print("> ", end="", flush=True)

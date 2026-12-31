@@ -24,13 +24,17 @@ address.
     `claudeAiOauth.expiresAt`. The token goes only to
     `GET https://api.anthropic.com/api/oauth/usage`, for `five_hour` and
     `seven_day` `{ utilization, resets_at }`.
-  - `fleet list tasks --json` and `fleet get task <name>`.
+  - `fleet list tasks --json`, `fleet get task <name>`,
+    `fleet get board fleet` and `fleet version --json`.
   - From thurbox: `thurbox.sessions`, `thurbox.repos`, `thurbox.granted`,
     `store.selected`.
+  - `projects` in `~/.claude.json` and `~/.claude-<name>/.claude.json`: only
+    whether the account trusts the session's folder.
   - The variable `CLAUDE_ACCOUNTS_MOVE_TIMEOUT`: seconds, default 180.
 - Runs: the helper `bin/claude-accounts` with `python3`, through the `run`
   capability, on this machine only: `list`, `add <name>`, `sync`,
-  `prefer <name>`, `remove <name>`, `move <task> <account>`. It calls
+  `prefer <name>`, `remove <name>`, `check <task> <account> [<key>]`,
+  `move <task> <account> [<key>]`. It calls
   `claude` and `fleet`. A session starts through the `sessions` capability.
 - Writes:
   - Fleet harness profiles `<Fleet config dir>/harnesses/claude-<name>.toml`
@@ -40,11 +44,19 @@ address.
   - Account directories `~/.claude-<name>`, mode 0700, with links to
     `settings.json`, `CLAUDE.md`, `skills`, `commands`, `agents`, `plugins`
     and `keybindings.json` of `~/.claude` when they exist.
-  - On a move: a copy of `projects/<project>/<conversation>.jsonl` in the
-    target account, a Task `<task>-<account>` with
-    `CLAUDE_ACCOUNTS_RESUME=<conversation>` in its environment, the labels
+  - On a move: copies in the target account of
+    `projects/<project>/<conversation>.jsonl` and its directory,
+    `session-env/<conversation>`, `file-history/<conversation>` and
+    `projects/<project>/memory`. Then, for a session whose workspaces are all
+    `file://`, it deletes the Task and creates it again under the same name,
+    with the label `claude-accounts.thurbox.dev/move`. For any other session
+    it creates a Task `<task>-<account>`, sets the labels
     `claude-accounts.thurbox.dev/moved-from` and
-    `claude-accounts.thurbox.dev/moved-to`, and a pause of the original.
+    `claude-accounts.thurbox.dev/moved-to`, and pauses the original. Both name
+    the conversation in `spec.resumeConversation`.
+  - `$XDG_STATE_HOME/thurbox-claude-accounts/moves/<task>.json`, mode 0600:
+    the whole Task while its move is not finished. `memory-backup/` beside it:
+    the previous text of each memory file a move replaced.
   - `$XDG_STATE_HOME/thurbox-claude-accounts/preferred`: one account name.
 - Exposes:
   - `store.accounts.claude`: a list
@@ -57,7 +69,10 @@ address.
     5-hour % left, weekly % left, 5-hour reset, weekly reset. `add` prints
     `ok added <name>`, `sync` `ok synced`, `prefer` `ok preferred <name>`,
     `remove` `ok removed <name> <dir>`, `move`
-    `ok moved <task> <new task> <account>`. A refusal is `error<TAB><message>`
+    `ok moved <task> <new task> <account>`, `check`
+    `ok checked <task> <new task> <account> <same|new|finish|undo>`. `check`
+    and `move` print `note <text>` lines first. `list` also prints
+    `unfinished <task> <from> <to> <phase>` per unfinished move. A refusal is `error<TAB><message>`
     with exit status 1; an unknown verb is `error<TAB>usage: …` with exit
     status 2.
   - Palette actions `claudeaccounts.toggle`, `claudeaccounts.new_on_preferred`,
@@ -71,15 +86,16 @@ address.
 - Keys: `Alt+A` (global) opens and closes the float. While it is open: `j`
   `k` `up` `down` move, `enter` starts a session on the account, `m` moves the
   selected session, `p` prefers, `a` adds, `x` removes, `r` reads again,
-  `esc` `q` close.
-- Mouse: a click selects a row, a double-click starts a session, the wheel
-  moves the selection, a click outside closes.
+  `f` finishes an interrupted move, `esc` `q` close.
+- Mouse: a click selects a row, **→ move here** moves the selected session to
+  that account, the key hints are buttons, a double-click starts a session,
+  the wheel moves the selection, a click outside closes.
 
 ## Setup
 
-1. Make sure thurbox is 3.42.1 or later, with Fleet. From 3.42.1, Fleet reads
-   a harness profile written while it runs, within about a second, so adding
-   an account needs no restart.
+1. Make sure thurbox is 3.43.0 or later, with Fleet: a move needs
+   `spec.resumeConversation`. Fleet reads a harness profile written while it
+   runs, within about a second, so adding an account needs no restart.
 2. Make sure `python3` and `sh` are on PATH.
 3. Run `thurbox-cli mod check`. The float needs no slot in `layout.lua`.
 4. Ask the user which accounts they want, and add each with `a` in the float
@@ -110,9 +126,18 @@ address.
   Keychain, there are no bars.
 - Fleet holds every session of a logged-out account until its login check
   passes. `enter` on such an account starts nothing and shows how to log in.
-- A move keeps the original until the moved session reports the same
-  conversation, then pauses it and never deletes it. Do not wake the
-  original after a move. Only sessions on this machine move.
+- A session whose workspaces are all `file://` keeps its name in a move. Its
+  Task is deleted and made again, so its uid changes. Fleet then stops
+  relaying from its children, and the session gets Board notices of them
+  instead. A failed move brings the Task back on its old account.
+- A session in a worktree that Fleet made moves to a new Task, and the
+  original is paused, never deleted. Do not wake it after the move.
+- Between accounts of different organizations, Claude copies the conversation
+  to a new id. The move accepts the copy only when it holds the original's
+  last message.
+- When the account does not trust the folder, Claude asks and the moved
+  session waits. Tell the user to answer it; do not answer for them.
+- Only sessions on this machine move.
 - When Fleet changes its bundled `claude` profile, update the mod and run
   `bin/claude-accounts sync` to write the profiles again.
 - Linux only. Windows is not supported: the launcher needs `sh`.
