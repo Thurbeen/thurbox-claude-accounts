@@ -78,6 +78,8 @@ elif verb == "send":
     task = load(args[1])
     task["status"].setdefault("inbox", []).append({"from": "cli/x", "text": args[-1]})
     save(task)
+    if os.environ.get("FAKE_FLEET_KILLS_MOVER_AFTER_SEND") == args[1]:
+        os.kill(os.getppid(), 9)
 elif verb == "pause":
     if os.environ.get("FAKE_FLEET_PAUSE_FAILS") == "1":
         print("error: lease held", file=sys.stderr)
@@ -103,6 +105,8 @@ elif verb == "delete":
     os.makedirs(os.path.join(root, "archive"), exist_ok=True)
     json.dump({"task": gone}, open(os.path.join(root, "archive", str(gone["metadata"].get("uid"))), "w"))
     os.remove(path(args[2]))
+    if os.environ.get("FAKE_FLEET_DELETE_ANSWERS_WRONG") == args[2]:
+        sys.exit(1)
     if os.environ.get("FAKE_FLEET_KILLS_MOVER_AFTER_DELETE") == args[2]:
         os.kill(os.getppid(), 9)
 else:

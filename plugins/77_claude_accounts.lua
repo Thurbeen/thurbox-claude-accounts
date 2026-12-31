@@ -601,7 +601,7 @@ return {
     end
     if action == "claudeaccounts.add_open" or action == "claudeaccounts.refresh_open" then
       state.open = true
-      ACTIONS[action == "claudeaccounts.add_open" and "claudeaccounts.add" or "claudeaccounts.refresh"]()
+      act(action == "claudeaccounts.add_open" and "claudeaccounts.add" or "claudeaccounts.refresh")
       return true
     end
     if action == "claudeaccounts.new_on_preferred" then

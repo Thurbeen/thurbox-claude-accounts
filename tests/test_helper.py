@@ -632,6 +632,66 @@ class MoveInPlace(MoveSandbox):
         out = self.move_lead(FAKE_FLEET_HICCUP=os.path.join(self.root, "hiccup"))
         self.assertIn("ok\tmoved\tlead\tlead\twork", out)
 
+    def work_on(self, account, conversation="c1", row="done-there"):
+        with open(os.path.join(self.dir_of(account), "projects", "-ws", conversation + ".jsonl"), "a") as f:
+            f.write(json.dumps(self.message(row)) + "\n")
+
+    def killed_while_filling(self):
+        self.lead["status"]["inbox"] = [{"key": k, "from": "cli/x", "text": k} for k in ("one", "two")]
+        self.save(self.lead)
+        self.move_lead(ok=False, FAKE_FLEET_KILLS_MOVER_AFTER_SEND="lead")
+
+    def test_moving_back_after_a_kill_while_filling_takes_the_work_and_every_message_along_once(self):
+        self.killed_while_filling()
+        self.work_on("work")
+        self.move_lead("default")
+        self.assertIn("done-there", open(os.path.join(self.slug, "c1.jsonl")).read())
+        texts = "\n".join(self.sent())
+        self.assertEqual([texts.count("moved]\n" + k) for k in ("one", "two")], [1, 1])
+
+    def test_finishing_after_a_kill_while_filling_sends_nothing_twice_even_once_delivered(self):
+        self.killed_while_filling()
+        lead = self.load("lead")
+        delivered, lead["status"]["inbox"] = lead["status"]["inbox"], []
+        self.save(lead)
+        self.move_lead()
+        again = [text for text in self.sent() if text in [entry["text"] for entry in delivered]]
+        self.assertLessEqual(len(again), 1)
+        self.assertTrue(any("two" in text for text in self.sent()))
+
+    def test_an_undo_killed_after_its_delete_still_keeps_what_arrived(self):
+        self.move_lead(**self.WAITS)
+        self.late_message()
+        self.move_lead("default", ok=False, FAKE_FLEET_KILLS_MOVER_AFTER_DELETE="lead", **self.WAITS)
+        self.assertIsNone(self.load("lead"))
+        self.work_on("work")
+        self.move_lead("default", **self.WAITS)
+        self.assertEqual(sum("LATE" in text for text in self.sent()), 1)
+        self.assertIn("done-there", open(os.path.join(self.slug, "c1.jsonl")).read())
+
+    def test_finishing_leaves_a_session_alone_that_now_has_another_conversation(self):
+        self.move_lead(**self.WAITS)
+        uid = self.load("lead")["metadata"]["uid"]
+        self.write_transcript("work", "c9", [self.message("n1", "user"), self.message("n2")])
+        elsewhere = {"FAKE_FLEET_CONVERSATION": "c9", "CLAUDE_ACCOUNTS_MOVE_TIMEOUT": "0.3"}
+        self.assertIn("another conversation", self.move_lead(ok=False, **elsewhere))
+        self.assertEqual(self.load("lead")["metadata"]["uid"], uid)
+        self.assertIn("c9", self.run_helper("check", "lead", "default", extra={"FAKE_FLEET_RESUMES": "1", **elsewhere}))
+        self.work_on("work")
+        self.assertEqual(rows(self.run_helper("list", extra={"FAKE_FLEET_RESUMES": "1", **elsewhere}), "unfinished"), [])
+
+    def test_a_delete_that_fleet_did_but_called_failed_keeps_the_saved_task(self):
+        self.move_lead(ok=False, FAKE_FLEET_DELETE_ANSWERS_WRONG="lead")
+        self.assertEqual(len(self.unfinished()), 1)
+        self.move_lead()
+        self.assertEqual(self.load("lead")["spec"]["brief"], "Lead it.")
+
+    def test_two_equal_messages_both_arrive(self):
+        self.lead["status"]["inbox"] = [{"key": k, "from": "cli/x", "text": "continue"} for k in "ab"]
+        self.save(self.lead)
+        self.move_lead()
+        self.assertEqual(sum("continue" in text for text in self.sent()), 2)
+
     def test_trust_is_reported_before_the_move_and_never_written(self):
         self.assertIn("may not trust", self.run_helper("check", "lead", "work"))
         state = os.path.join(self.dir_of("work"), ".claude.json")
